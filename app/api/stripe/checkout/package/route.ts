@@ -43,7 +43,10 @@ export async function OPTIONS(
   if (!origin || !ALLOWED_ORIGINS.has(origin)) {
     return applyCors(
       NextResponse.json(
-        { error: "Deze web-origin is niet toegestaan." },
+        {
+          code: "HOSTED_CHECKOUT_ORIGIN_FORBIDDEN",
+          error: "Deze web-origin is niet toegestaan.",
+        },
         { status: 403 }
       ),
       null
@@ -64,7 +67,10 @@ export async function POST(
   if (origin && !ALLOWED_ORIGINS.has(origin)) {
     return applyCors(
       NextResponse.json(
-        { error: "Deze web-origin is niet toegestaan." },
+        {
+          code: "HOSTED_CHECKOUT_ORIGIN_FORBIDDEN",
+          error: "Deze web-origin is niet toegestaan.",
+        },
         { status: 403 }
       ),
       null
@@ -121,13 +127,25 @@ async function handlePackageCheckout(
     const authorization = request.headers.get("authorization");
 
     if (!authorization?.startsWith("Bearer ")) {
-      return json({ error: "Je bent niet ingelogd." }, 401);
+      return json(
+        {
+          code: "HOSTED_CHECKOUT_AUTH_REQUIRED",
+          error: "Je bent niet ingelogd.",
+        },
+        401
+      );
     }
 
     const accessToken = authorization.slice(7).trim();
 
     if (!accessToken) {
-      return json({ error: "Je bent niet ingelogd." }, 401);
+      return json(
+        {
+          code: "HOSTED_CHECKOUT_AUTH_REQUIRED",
+          error: "Je bent niet ingelogd.",
+        },
+        401
+      );
     }
 
     const {
@@ -137,14 +155,20 @@ async function handlePackageCheckout(
 
     if (userError || !user) {
       return json(
-        { error: "Je sessie is verlopen. Log opnieuw in." },
+        {
+          code: "HOSTED_CHECKOUT_SESSION_EXPIRED",
+          error: "Je sessie is verlopen. Log opnieuw in.",
+        },
         401
       );
     }
 
     if (!user.email || !user.email_confirmed_at) {
       return json(
-        { error: "Bevestig eerst je e-mailadres." },
+        {
+          code: "HOSTED_CHECKOUT_EMAIL_CONFIRMATION_REQUIRED",
+          error: "Bevestig eerst je e-mailadres.",
+        },
         403
       );
     }
@@ -163,14 +187,20 @@ async function handlePackageCheckout(
       });
 
       return json(
-        { error: "Je profiel kon tijdelijk niet worden gecontroleerd." },
+        {
+          code: "HOSTED_CHECKOUT_PROFILE_CHECK_FAILED",
+          error: "Je profiel kon tijdelijk niet worden gecontroleerd.",
+        },
         503
       );
     }
 
     if (!profile || profile.role !== "player") {
       return json(
-        { error: "Je hebt een speleraccount nodig om een pakket te boeken." },
+        {
+          code: "PACKAGE_CHECKOUT_PLAYER_REQUIRED",
+          error: "Je hebt een speleraccount nodig om een pakket te boeken.",
+        },
         403
       );
     }
@@ -180,11 +210,23 @@ async function handlePackageCheckout(
     try {
       body = await request.json();
     } catch {
-      return json({ error: "Ongeldige aanvraag." }, 400);
+      return json(
+        {
+          code: "HOSTED_CHECKOUT_INVALID_REQUEST",
+          error: "Ongeldige aanvraag.",
+        },
+        400
+      );
     }
 
     if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return json({ error: "Ongeldige aanvraag." }, 400);
+      return json(
+        {
+          code: "HOSTED_CHECKOUT_INVALID_REQUEST",
+          error: "Ongeldige aanvraag.",
+        },
+        400
+      );
     }
 
     const packageIdValue = (
@@ -198,7 +240,10 @@ async function handlePackageCheckout(
 
     if (!isUuid(packageId)) {
       return json(
-        { error: "Een geldig lespakket-ID is verplicht." },
+        {
+          code: "PACKAGE_CHECKOUT_ID_INVALID",
+          error: "Een geldig lespakket-ID is verplicht.",
+        },
         400
       );
     }
@@ -227,7 +272,11 @@ async function handlePackageCheckout(
   } catch (error: unknown) {
     if (error instanceof PackageCheckoutError) {
       return json(
-        { error: error.message },
+        {
+          error: error.message,
+          ...(error.code ? { code: error.code } : {}),
+          ...(error.reasonCode ? { reasonCode: error.reasonCode } : {}),
+        },
         error.status
       );
     }
@@ -241,6 +290,7 @@ async function handlePackageCheckout(
 
     return json(
       {
+        code: "PACKAGE_CHECKOUT_OPEN_NOT_CONFIRMED",
         error:
           "De betaalpagina kon niet worden geopend. Probeer het later opnieuw. Een bestaande betaalpoging blijft gereserveerd totdat de status is gecontroleerd.",
       },

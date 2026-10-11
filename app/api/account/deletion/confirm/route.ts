@@ -169,7 +169,10 @@ export function OPTIONS(
   if (!originAllowed(request)) {
     return respond(
       request,
-      { error: "Deze oorsprong is niet toegestaan." },
+      {
+  code: "DELETION_ORIGIN_FORBIDDEN",
+  error: "Deze oorsprong is niet toegestaan.",
+},
       403
     );
   }
@@ -228,7 +231,10 @@ export async function POST(
   if (!token) {
     return respond(
       request,
-      { error: "Je moet ingelogd zijn." },
+      {
+  code: "DELETION_AUTH_REQUIRED",
+  error: "Je moet ingelogd zijn.",
+},
       401
     );
   }
@@ -251,6 +257,7 @@ export async function POST(
       return respond(
         request,
         {
+          code: "DELETION_CONFIRMATION_INPUT_REQUIRED",
           error:
             "Bevestig je verwijderverzoek en vul je huidige wachtwoord in.",
         },
@@ -271,7 +278,10 @@ export async function POST(
     ) {
       return respond(
         request,
-        { error: "De aanvraag bevat onverwachte velden." },
+        {
+  code: "DELETION_CONFIRMATION_UNEXPECTED_FIELDS",
+  error: "De aanvraag bevat onverwachte velden.",
+},
         400
       );
     }
@@ -303,6 +313,7 @@ export async function POST(
       return respond(
         request,
         {
+          code: "DELETION_SESSION_UNCONFIRMED",
           error:
             "Je sessie kon niet worden bevestigd. Log opnieuw in.",
         },
@@ -333,6 +344,7 @@ export async function POST(
       return respond(
         request,
         {
+          code: "DELETION_ACCOUNT_ROLE_UNSUPPORTED",
           error:
             "Deze accountfunctie is alleen beschikbaar voor spelers en trainers.",
         },
@@ -366,6 +378,7 @@ export async function POST(
         request,
         {
           code: "MFA_CONFIRMATION_REQUIRED",
+          messageCode: "DELETION_CONFIRM_MFA_UNSUPPORTED",
           error:
             "Voor dit account is bevestiging met je extra beveiligingsfactor nodig. Deze verwijderbevestiging ondersteunt dat nog niet.",
         },
@@ -390,6 +403,7 @@ export async function POST(
       const response = respond(
         request,
         {
+          code: "DELETION_CONFIRMATION_RATE_LIMITED",
           error:
             "Te veel bevestigingspogingen. Wacht vijftien minuten voordat je opnieuw probeert.",
         },
@@ -430,6 +444,7 @@ export async function POST(
           return respond(
             request,
             {
+              code: "DELETION_PASSWORD_CHECK_RATE_LIMITED",
               error:
                 "De wachtwoordcontrole is tijdelijk begrensd. Probeer later opnieuw.",
             },
@@ -441,6 +456,7 @@ export async function POST(
           return respond(
             request,
             {
+              code: "DELETION_PASSWORD_UNCONFIRMED",
               error:
                 "Je huidige wachtwoord kon niet worden bevestigd.",
             },
@@ -451,6 +467,7 @@ export async function POST(
         return respond(
           request,
           {
+            code: "DELETION_IDENTITY_CONFIRMATION_FAILED",
             error:
               "De identiteitsbevestiging kon niet worden afgerond. Deze aanvraag heeft geen nieuwe verwerkingsopdracht geregistreerd.",
           },
@@ -466,6 +483,7 @@ export async function POST(
         return respond(
           request,
           {
+            code: "DELETION_CONFIRMED_IDENTITY_MISMATCH",
             error:
               "De bevestigde identiteit komt niet overeen met je huidige account.",
           },
@@ -490,6 +508,7 @@ export async function POST(
         return respond(
           request,
           {
+            code: "DELETION_ORIGINAL_SESSION_UNCONFIRMED",
             error:
               "Je oorspronkelijke sessie kon niet opnieuw worden bevestigd. Log opnieuw in.",
           },
@@ -506,6 +525,7 @@ export async function POST(
           request,
           {
             code: "MFA_CONFIRMATION_REQUIRED",
+            messageCode: "DELETION_CONFIRM_MFA_CHANGED",
             error:
               "De beveiliging van je account is gewijzigd. Bevestiging met je extra beveiligingsfactor is nodig.",
           },
@@ -596,6 +616,7 @@ export async function POST(
       return respond(
         request,
         {
+          code: "DELETION_CONFIRMATION_INVALID_FORMAT",
           error:
             "De bevestigingsaanvraag heeft een ongeldig formaat.",
         },
@@ -610,6 +631,7 @@ export async function POST(
     return respond(
       request,
       {
+        code: "DELETION_CONFIRMATION_NOT_CONFIRMED",
         error:
           "De bevestiging kon niet worden afgerond. Het verzoek en een statusbewijs kunnen al geregistreerd zijn, maar deze aanvraag plaatst niets in de uitvoerwachtrij. Controleer eerst de verzoekstatus.",
       },

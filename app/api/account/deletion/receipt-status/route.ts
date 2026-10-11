@@ -19,7 +19,7 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /*
- * Het statusbewijs wordt straks op de server gegenereerd:
+ * Het statusbewijs wordt op de server gegenereerd:
  * randomBytes(32).toString("hex").
  *
  * Dit is een afzonderlijk bewijs, niet het Auth-token
@@ -71,7 +71,10 @@ function addHeaders(
 ): NextResponse {
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("Vary", "Origin");
-  response.headers.set("Access-Control-Expose-Headers", "Retry-After");
+  response.headers.set(
+    "Access-Control-Expose-Headers",
+    "Retry-After"
+  );
 
   const origin = request.headers.get("origin");
 
@@ -138,11 +141,16 @@ async function readBody(request: NextRequest): Promise<unknown> {
   }
 }
 
-export function OPTIONS(request: NextRequest): NextResponse {
+export function OPTIONS(
+  request: NextRequest
+): NextResponse {
   if (!originAllowed(request)) {
     return respond(
       request,
-      { error: "Deze oorsprong is niet toegestaan." },
+      {
+        code: "DELETION_ORIGIN_FORBIDDEN",
+        error: "Deze oorsprong is niet toegestaan.",
+      },
       403
     );
   }
@@ -168,7 +176,10 @@ export async function POST(
   if (!originAllowed(request)) {
     return respond(
       request,
-      { error: "Deze oorsprong is niet toegestaan." },
+      {
+        code: "DELETION_ORIGIN_FORBIDDEN",
+        error: "Deze oorsprong is niet toegestaan.",
+      },
       403
     );
   }
@@ -205,7 +216,10 @@ export async function POST(
     ) {
       return respond(
         request,
-        { error: "Ongeldige statusaanvraag." },
+        {
+          code: "DELETION_STATUS_INPUT_INVALID",
+          error: "Ongeldige statusaanvraag.",
+        },
         400
       );
     }
@@ -330,92 +344,98 @@ export async function POST(
       );
     }
 
-if (
-  !isObject(data) ||
-  typeof data.state !== "string" ||
-  !SUPPORTED_STATES.has(data.state) ||
-  typeof data.account_deleted !== "boolean" ||
-  typeof data.external_followup_pending !== "boolean"
-) {
-  throw new Error("INVALID_STATUS_RESPONSE");
-}
+    if (
+      !isObject(data) ||
+      typeof data.state !== "string" ||
+      !SUPPORTED_STATES.has(data.state) ||
+      typeof data.account_deleted !== "boolean" ||
+      typeof data.external_followup_pending !== "boolean"
+    ) {
+      throw new Error("INVALID_STATUS_RESPONSE");
+    }
 
-const requestCompleted = data.state === "completed";
+    const requestCompleted = data.state === "completed";
 
-if (requestCompleted) {
-  if (
-    typeof data.completed_at !== "string" ||
-    !Number.isFinite(Date.parse(data.completed_at)) ||
-    data.account_deleted !== true ||
-    data.external_followup_pending !== false
-  ) {
-    throw new Error("COMPLETION_NOT_CONFIRMED");
-  }
-} else if (data.completed_at !== null) {
-  throw new Error("INCONSISTENT_STATUS_RESPONSE");
-}
+    if (requestCompleted) {
+      if (
+        typeof data.completed_at !== "string" ||
+        !Number.isFinite(Date.parse(data.completed_at)) ||
+        data.account_deleted !== true ||
+        data.external_followup_pending !== false
+      ) {
+        throw new Error("COMPLETION_NOT_CONFIRMED");
+      }
+    } else if (data.completed_at !== null) {
+      throw new Error("INCONSISTENT_STATUS_RESPONSE");
+    }
 
-if (
-  data.account_deleted &&
-  !requestCompleted &&
-  data.state !== "processing" &&
-  data.state !== "needs_review"
-) {
-  throw new Error("INCONSISTENT_ACCOUNT_DELETION_STATE");
-}
+    if (
+      data.account_deleted &&
+      !requestCompleted &&
+      data.state !== "processing" &&
+      data.state !== "needs_review"
+    ) {
+      throw new Error("INCONSISTENT_ACCOUNT_DELETION_STATE");
+    }
 
-if (
-  data.account_deleted &&
-  data.external_followup_pending &&
-  data.state !== "needs_review"
-) {
-  throw new Error("INCONSISTENT_EXTERNAL_FOLLOWUP_STATE");
-}
+    if (
+      data.account_deleted &&
+      data.external_followup_pending &&
+      data.state !== "needs_review"
+    ) {
+      throw new Error("INCONSISTENT_EXTERNAL_FOLLOWUP_STATE");
+    }
 
-/*
- * Alleen beperkte voortgang teruggeven.
- * Geen account-ID, claimtoken of providerreferenties.
- *
- * accountDeleted en requestCompleted hebben bewust
- * een verschillende betekenis.
- */
-/*
- * Het bewijs is hierboven al door de status-RPC gecontroleerd.
- * Lees nu de actuele serververvaldatum van exact hetzelfde bewijs.
- *
- * Alleen expires_at ophalen; geen hash of andere interne
- * gegevens naar de app teruggeven.
- */
-const { data: storedReceipt, error: receiptLookupError } =
-  await admin
-    .from("account_deletion_status_receipts")
-    .select("expires_at")
-    .eq("request_id", requestId)
-    .eq("token_hash", tokenHash)
-    .maybeSingle();
+    /*
+     * Alleen beperkte voortgang teruggeven.
+     * Geen account-ID, claimtoken of providerreferenties.
+     *
+     * accountDeleted en requestCompleted hebben bewust
+     * een verschillende betekenis.
+     */
 
-if (
-  receiptLookupError ||
-  !storedReceipt ||
-  typeof storedReceipt.expires_at !== "string" ||
-  !Number.isFinite(Date.parse(storedReceipt.expires_at))
-) {
-  throw new Error("RECEIPT_EXPIRY_NOT_CONFIRMED");
-}
+    /*
+     * Het bewijs is hierboven al door de status-RPC gecontroleerd.
+     * Lees nu de actuele serververvaldatum van exact hetzelfde bewijs.
+     *
+     * Alleen expires_at ophalen; geen hash of andere interne
+     * gegevens naar de app teruggeven.
+     */
+    const {
+      data: storedReceipt,
+      error: receiptLookupError,
+    } = await admin
+      .from("account_deletion_status_receipts")
+      .select("expires_at")
+      .eq("request_id", requestId)
+      .eq("token_hash", tokenHash)
+      .maybeSingle();
 
-return respond(request, {
-  state: data.state,
-  completedAt: data.completed_at,
-  requestCompleted,
-  accountDeleted: data.account_deleted,
-  externalFollowupPending: data.external_followup_pending,
-  statusReceiptExpiresAt: storedReceipt.expires_at,
-});
+    if (
+      receiptLookupError ||
+      !storedReceipt ||
+      typeof storedReceipt.expires_at !== "string" ||
+      !Number.isFinite(Date.parse(storedReceipt.expires_at))
+    ) {
+      throw new Error("RECEIPT_EXPIRY_NOT_CONFIRMED");
+    }
+
+    return respond(request, {
+      state: data.state,
+      completedAt: data.completed_at,
+      requestCompleted,
+      accountDeleted: data.account_deleted,
+      externalFollowupPending: data.external_followup_pending,
+      statusReceiptExpiresAt: storedReceipt.expires_at,
+    });
   } catch (error: unknown) {
     if (error instanceof InvalidBodyError) {
       return respond(
         request,
-        { error: "De statusaanvraag heeft een ongeldig formaat." },
+        {
+          code: "DELETION_STATUS_INVALID_FORMAT",
+          error: "De statusaanvraag heeft een ongeldig formaat.",
+        },
         400
       );
     }

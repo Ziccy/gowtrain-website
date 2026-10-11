@@ -119,7 +119,10 @@ async function handlePost(
 
     if (!token) {
       return json(
-        { error: "Je bent niet ingelogd." },
+        {
+          code: "CONNECT_AUTH_REQUIRED",
+          error: "Je bent niet ingelogd.",
+        },
         401,
       );
     }
@@ -142,7 +145,10 @@ async function handlePost(
 
     if (userError || !user) {
       return json(
-        { error: "Je sessie is verlopen. Log opnieuw in." },
+        {
+          code: "CONNECT_SESSION_EXPIRED",
+          error: "Je sessie is verlopen. Log opnieuw in.",
+        },
         401,
       );
     }
@@ -152,7 +158,8 @@ async function handlePost(
       !stripeKey.startsWith("rk_test_")
     ) {
       return json(
-        {
+       {
+          code: "CONNECT_STATUS_TEST_ONLY",
           error:
             "Deze statuscontrole is uitsluitend beschikbaar voor testaccounts.",
         },
@@ -180,6 +187,7 @@ async function handlePost(
     if (!trainer) {
       return json(
         {
+          code: "CONNECT_ACTIVE_TRAINER_REQUIRED",
           error:
             "Geen actief en goedgekeurd trainerprofiel gevonden.",
         },

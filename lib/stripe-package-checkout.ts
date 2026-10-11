@@ -3,6 +3,8 @@ import "server-only";
 import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 
+import { packageCheckoutReasonCode } from "./package-checkout-error-codes";
+
 type CheckoutMode = "hosted" | "embedded";
 
 type PackageCheckoutAttempt = {
@@ -44,11 +46,20 @@ export type PackageCheckoutResult = {
 
 export class PackageCheckoutError extends Error {
   readonly status: number;
+  readonly code?: string;
+  readonly reasonCode?: string;
 
-  constructor(message: string, status = 409) {
+  constructor(
+    message: string,
+    status = 409,
+    code?: string,
+    reasonCode?: string
+  ) {
     super(message);
     this.name = "PackageCheckoutError";
     this.status = status;
+    this.code = code;
+    this.reasonCode = reasonCode;
   }
 }
 
@@ -109,7 +120,9 @@ function getFirstLessonStart(
 ): number {
   if (!Array.isArray(snapshot.slots) || snapshot.slots.length === 0) {
     throw new PackageCheckoutError(
-      "De opgeslagen pakketlessen ontbreken."
+      "De opgeslagen pakketlessen ontbreken.",
+      409,
+      "PACKAGE_CHECKOUT_SNAPSHOT_LESSONS_MISSING"
     );
   }
 
@@ -127,7 +140,9 @@ function getFirstLessonStart(
 
   if (starts.some((value) => !Number.isFinite(value))) {
     throw new PackageCheckoutError(
-      "De opgeslagen pakketplanning is ongeldig."
+      "De opgeslagen pakketplanning is ongeldig.",
+      409,
+      "PACKAGE_CHECKOUT_SNAPSHOT_SCHEDULE_INVALID"
     );
   }
 
@@ -147,13 +162,17 @@ function validateAttempt(
     attempt.funds_flow !== "separate_transfers_v1"
   ) {
     throw new PackageCheckoutError(
-      "De betaalpoging komt niet overeen met deze aanvraag."
+      "De betaalpoging komt niet overeen met deze aanvraag.",
+      409,
+      "PACKAGE_CHECKOUT_ATTEMPT_MISMATCH"
     );
   }
 
   if (!["reserved", "creating", "open"].includes(attempt.status)) {
     throw new PackageCheckoutError(
-      "Deze betaalpoging kan niet opnieuw worden geopend. Controleer je boekingen."
+      "Deze betaalpoging kan niet opnieuw worden geopend. Controleer je boekingen.",
+      409,
+      "PACKAGE_CHECKOUT_ATTEMPT_NOT_REOPENABLE"
     );
   }
 
@@ -163,7 +182,9 @@ function validateAttempt(
     attempt.currency !== "eur"
   ) {
     throw new PackageCheckoutError(
-      "De betaalpoging bevat ongeldige prijsgegevens."
+      "De betaalpoging bevat ongeldige prijsgegevens.",
+      409,
+      "PACKAGE_CHECKOUT_ATTEMPT_PRICE_INVALID"
     );
   }
 }
@@ -175,10 +196,10 @@ function validateStripeSession(
   if (
     session.mode !== "payment" ||
     String(session.ui_mode) !== (
-  attempt.checkout_mode === "embedded"
-    ? "embedded_page"
-    : "hosted_page"
-) ||
+      attempt.checkout_mode === "embedded"
+        ? "embedded_page"
+        : "hosted_page"
+    ) ||
     session.livemode !== attempt.stripe_livemode ||
     session.metadata?.gowtrain_checkout_attempt_id !== attempt.id ||
     session.metadata?.package_id !== attempt.package_id ||
@@ -187,7 +208,9 @@ function validateStripeSession(
     session.currency !== attempt.currency
   ) {
     throw new PackageCheckoutError(
-      "De Stripe-betaalpagina komt niet overeen met de reservering."
+      "De Stripe-betaalpagina komt niet overeen met de reservering.",
+      409,
+      "PACKAGE_CHECKOUT_SESSION_MISMATCH"
     );
   }
 }
@@ -201,7 +224,9 @@ function makeCheckoutResult(
     session.status === "complete"
   ) {
     throw new PackageCheckoutError(
-      "Deze betaalpagina is al afgerond. Controleer je boekingen; de betaling kan nog worden verwerkt."
+      "Deze betaalpagina is al afgerond. Controleer je boekingen; de betaling kan nog worden verwerkt.",
+      409,
+      "PACKAGE_CHECKOUT_SESSION_COMPLETED"
     );
   }
 
@@ -210,14 +235,17 @@ function makeCheckoutResult(
     session.expires_at * 1000 <= Date.now()
   ) {
     throw new PackageCheckoutError(
-      "Deze betaalpagina is verlopen. De reservering moet eerst veilig worden afgesloten."
+      "Deze betaalpagina is verlopen. De reservering moet eerst veilig worden afgesloten.",
+      409,
+      "PACKAGE_CHECKOUT_SESSION_EXPIRED"
     );
   }
 
   if (attempt.checkout_mode === "hosted" && !session.url) {
     throw new PackageCheckoutError(
       "Stripe heeft geen betaalpagina teruggegeven.",
-      502
+      502,
+      "PACKAGE_CHECKOUT_URL_MISSING"
     );
   }
 
@@ -227,7 +255,8 @@ function makeCheckoutResult(
   ) {
     throw new PackageCheckoutError(
       "Stripe heeft geen embedded betaalsessie teruggegeven.",
-      502
+      502,
+      "PACKAGE_CHECKOUT_CLIENT_SECRET_MISSING"
     );
   }
 
@@ -288,13 +317,26 @@ export async function createOrResumePackageCheckout(
       message: error.message,
     });
 
+    const reasonCode = packageCheckoutReasonCode(error);
+
     if (error.code === "P0001") {
-      throw new PackageCheckoutError(error.message);
+      /*
+       * De bestaande fouttekst en HTTP-status behouden.
+       * Een bekende reden kan de app specifiek vertalen.
+       */
+      throw new PackageCheckoutError(
+        error.message,
+        409,
+        "PACKAGE_CHECKOUT_RESERVATION_REJECTED",
+        reasonCode
+      );
     }
 
     throw new PackageCheckoutError(
       "Het pakket kon niet worden gereserveerd. Probeer het later opnieuw.",
-      503
+      503,
+      "PACKAGE_CHECKOUT_RESERVATION_FAILED",
+      reasonCode
     );
   }
 
@@ -305,7 +347,8 @@ export async function createOrResumePackageCheckout(
   if (!attempt) {
     throw new PackageCheckoutError(
       "Er kon geen betaalpoging worden opgehaald.",
-      503
+      503,
+      "PACKAGE_CHECKOUT_ATTEMPT_MISSING"
     );
   }
 
@@ -336,7 +379,9 @@ export async function createOrResumePackageCheckout(
   if (attempt.checkout_parameters === null) {
     if (attempt.status !== "reserved") {
       throw new PackageCheckoutError(
-        "De betaalpoging moet worden gecontroleerd voordat je verder kunt."
+        "De betaalpoging moet worden gecontroleerd voordat je verder kunt.",
+        409,
+        "PACKAGE_CHECKOUT_ATTEMPT_CHECK_REQUIRED"
       );
     }
 
@@ -349,7 +394,9 @@ export async function createOrResumePackageCheckout(
       reservationExpiresAt <= Date.now()
     ) {
       throw new PackageCheckoutError(
-        "De reserveringstermijn is verstreken. De poging moet eerst worden afgesloten."
+        "De reserveringstermijn is verstreken. De poging moet eerst worden afgesloten.",
+        409,
+        "PACKAGE_CHECKOUT_RESERVATION_EXPIRED"
       );
     }
 
@@ -364,7 +411,9 @@ export async function createOrResumePackageCheckout(
       lessonCount <= 0
     ) {
       throw new PackageCheckoutError(
-        "De vastgelegde pakketgegevens zijn ongeldig."
+        "De vastgelegde pakketgegevens zijn ongeldig.",
+        409,
+        "PACKAGE_CHECKOUT_SNAPSHOT_INVALID"
       );
     }
 
@@ -376,7 +425,9 @@ export async function createOrResumePackageCheckout(
       expiresAt * 1000
     ) {
       throw new PackageCheckoutError(
-        "De eerste les begint te snel om nog een betaalpagina te openen."
+        "De eerste les begint te snel om nog een betaalpagina te openen.",
+        409,
+        "PACKAGE_CHECKOUT_START_TOO_SOON"
       );
     }
 
@@ -389,12 +440,16 @@ export async function createOrResumePackageCheckout(
       gowtrain_funds_flow: "separate_transfers_v1",
     };
 
+    /*
+     * Stripe-parameters blijven ongewijzigd.
+     * Ook geen taal toevoegen aan een bestaande betaalpoging.
+     */
     const parameters: Stripe.Checkout.SessionCreateParams = {
       mode: "payment",
       ui_mode:
-      input.mode === "embedded"
-    ? "embedded_page"
-    : "hosted_page",
+        input.mode === "embedded"
+          ? "embedded_page"
+          : "hosted_page",
       payment_method_types: ["card", "ideal"],
       customer_email: input.playerEmail,
       client_reference_id: attempt.id,
@@ -462,7 +517,8 @@ export async function createOrResumePackageCheckout(
     if (preparationError) {
       throw new PackageCheckoutError(
         "De betaalpoging kon niet worden voorbereid. Probeer het later opnieuw.",
-        503
+        503,
+        "PACKAGE_CHECKOUT_PREPARATION_FAILED"
       );
     }
   }
@@ -481,7 +537,8 @@ export async function createOrResumePackageCheckout(
   if (latestError || !latest) {
     throw new PackageCheckoutError(
       "De betaalpoging kon niet worden gecontroleerd. Probeer het later opnieuw.",
-      503
+      503,
+      "PACKAGE_CHECKOUT_ATTEMPT_LOOKUP_FAILED"
     );
   }
 
@@ -505,7 +562,9 @@ export async function createOrResumePackageCheckout(
     !attempt.first_stripe_request_at
   ) {
     throw new PackageCheckoutError(
-      "De betaalpoging is niet gereed. De reservering moet worden gecontroleerd."
+      "De betaalpoging is niet gereed. De reservering moet worden gecontroleerd.",
+      409,
+      "PACKAGE_CHECKOUT_ATTEMPT_NOT_READY"
     );
   }
 
@@ -518,9 +577,10 @@ export async function createOrResumePackageCheckout(
     age >= SAFE_CREATE_RETRY_WINDOW_MS
   ) {
     // Geen nieuwe Session maken buiten het veilige retryvenster.
-    // De poging blijft blokkeren totdat deze gecontroleerd is.
     throw new PackageCheckoutError(
-      "Deze betaalpoging is te oud om veilig automatisch te hervatten. Neem contact op met Gowtrain."
+      "Deze betaalpoging is te oud om veilig automatisch te hervatten. Neem contact op met Gowtrain.",
+      409,
+      "PACKAGE_CHECKOUT_RETRY_WINDOW_EXPIRED"
     );
   }
 
@@ -542,7 +602,6 @@ export async function createOrResumePackageCheckout(
   );
 
   validateStripeSession(session, attempt);
-
 
   /*
    * 6. Sla het Session-ID op voordat de betaalpagina
@@ -574,7 +633,8 @@ export async function createOrResumePackageCheckout(
     // De vaste idempotency key maakt later herstel mogelijk.
     throw new PackageCheckoutError(
       "De betaalpagina is aangemaakt, maar kon nog niet worden gekoppeld. Probeer het later opnieuw.",
-      503
+      503,
+      "PACKAGE_CHECKOUT_ATTACHMENT_FAILED"
     );
   }
 
@@ -594,7 +654,8 @@ export async function createOrResumePackageCheckout(
     ) {
       throw new PackageCheckoutError(
         "De koppeling van de betaalpagina moet worden gecontroleerd.",
-        503
+        503,
+        "PACKAGE_CHECKOUT_ATTACHMENT_UNCONFIRMED"
       );
     }
 

@@ -19,7 +19,7 @@ type Handler = (
 function originAllowed(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
 
-  // Native requests bevatten doorgaans geen Origin.
+  // Een ontbrekende Origin is geen authenticatie.
   // De bestaande Bearer-tokencontrole blijft verplicht.
   return origin === null || ALLOWED_ORIGINS.has(origin);
 }
@@ -56,7 +56,10 @@ export function connectOptions(
     return addHeaders(
       request,
       NextResponse.json(
-        { error: "Deze oorsprong is niet toegestaan." },
+        {
+          code: "CONNECT_ORIGIN_FORBIDDEN",
+          error: "Deze oorsprong is niet toegestaan.",
+        },
         { status: 403 }
       )
     );
@@ -85,7 +88,10 @@ export async function withConnectCors(
     return addHeaders(
       request,
       NextResponse.json(
-        { error: "Deze oorsprong is niet toegestaan." },
+        {
+          code: "CONNECT_ORIGIN_FORBIDDEN",
+          error: "Deze oorsprong is niet toegestaan.",
+        },
         { status: 403 }
       )
     );
@@ -100,6 +106,7 @@ export async function withConnectCors(
       request,
       NextResponse.json(
         {
+          code: "CONNECT_REQUEST_NOT_CONFIRMED",
           error:
             "De Connect-aanvraag kon niet worden bevestigd. Controleer de bestaande status voordat je opnieuw probeert.",
         },

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isDeepStrictEqual } from "node:util";
 import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
+import { connectReservationReasonCode } from "@/lib/stripe-connect-error-codes";
 
 import {
   connectOptions,
@@ -331,7 +332,10 @@ async function handlePost(
 
     if (!token) {
       return json(
-        { error: "Je bent niet ingelogd." },
+        {
+          code: "CONNECT_AUTH_REQUIRED",
+          error: "Je bent niet ingelogd.",
+        },
         401,
       );
     }
@@ -354,7 +358,10 @@ async function handlePost(
 
     if (userError || !user) {
       return json(
-        { error: "Je sessie is verlopen. Log opnieuw in." },
+        {
+          code: "CONNECT_SESSION_EXPIRED",
+          error: "Je sessie is verlopen. Log opnieuw in.",
+        },
         401,
       );
     }
@@ -365,6 +372,7 @@ async function handlePost(
     ) {
       return json(
         {
+          code: "CONNECT_ONBOARDING_TEST_ONLY",
           error:
             "Deze onboarding is voorlopig uitsluitend voor testaccounts.",
         },
@@ -388,6 +396,7 @@ async function handlePost(
     if (trainerError) {
       return json(
         {
+          code: "CONNECT_TRAINER_LOOKUP_FAILED",
           error:
             "Je trainerprofiel kon niet worden geladen.",
         },
@@ -398,6 +407,7 @@ async function handlePost(
     if (!trainer) {
       return json(
         {
+          code: "CONNECT_ACTIVE_TRAINER_REQUIRED",
           error:
             "Geen actief en goedgekeurd trainerprofiel gevonden.",
         },
@@ -443,9 +453,12 @@ async function handlePost(
       );
 
       if (error) {
+        const reasonCode = connectReservationReasonCode(error);
+
         return json(
           {
             code: "CONNECT_V2_RESERVATION_NOT_CONFIRMED",
+            ...(reasonCode ? { reasonCode } : {}),
             stage,
             error:
               error.code === "P0001" ||
@@ -603,6 +616,7 @@ async function handlePost(
     if (accessError || !currentTrainer) {
       return json(
         {
+          code: "CONNECT_LINK_ACCESS_NOT_CONFIRMED",
           error:
             "De toegang tot de actuele v2-accountkoppeling kon niet worden bevestigd.",
         },
@@ -674,6 +688,10 @@ async function handlePost(
     return json(
       {
         code: "CONNECT_ONBOARDING_NOT_CONFIRMED",
+        messageCode:
+          stage === "create_v2_onboarding_link"
+            ? "CONNECT_ONBOARDING_LINK_NOT_CONFIRMED"
+            : "CONNECT_ONBOARDING_REVIEW_REQUIRED",
         stage,
         diagnosticCode: diagnosticCode(error),
         ...(attemptId ? { attemptId } : {}),

@@ -134,7 +134,10 @@ export function OPTIONS(request: NextRequest): NextResponse {
   if (!originAllowed(request)) {
     return respond(
       request,
-      { error: "Deze oorsprong is niet toegestaan." },
+      {
+        code: "DELETION_ORIGIN_FORBIDDEN",
+        error: "Deze oorsprong is niet toegestaan.",
+      },
       403
     );
   }
@@ -174,7 +177,10 @@ export async function POST(
   if (!originAllowed(request)) {
     return respond(
       request,
-      { error: "Deze oorsprong is niet toegestaan." },
+      {
+        code: "DELETION_ORIGIN_FORBIDDEN",
+        error: "Deze oorsprong is niet toegestaan.",
+      },
       403
     );
   }
@@ -190,6 +196,7 @@ export async function POST(
     return respond(
       request,
       {
+        code: "DELETION_START_CREDENTIALS_REQUIRED",
         error:
           "Een geldige sessie en een geldig statusbewijs zijn vereist.",
       },
@@ -211,7 +218,10 @@ export async function POST(
     ) {
       return respond(
         request,
-        { error: "Ongeldige startbevestiging." },
+        {
+          code: "DELETION_START_INPUT_INVALID",
+          error: "Ongeldige startbevestiging.",
+        },
         400
       );
     }
@@ -242,6 +252,7 @@ export async function POST(
       return respond(
         request,
         {
+          code: "DELETION_START_SESSION_UNCONFIRMED",
           error:
             "Je sessie kon niet worden bevestigd. Gebruik het statusbewijs om te controleren of een eerdere start al is verwerkt.",
         },
@@ -259,6 +270,7 @@ export async function POST(
         request,
         {
           code: "MFA_CONFIRMATION_REQUIRED",
+          messageCode: "DELETION_START_MFA_UNSUPPORTED",
           error:
             "Voor dit account is bevestiging met je extra beveiligingsfactor nodig. Deze startflow ondersteunt dat nog niet.",
         },
@@ -298,6 +310,7 @@ export async function POST(
         return respond(
           request,
           {
+            code: "DELETION_START_PROOF_MISMATCH",
             error:
               "Account, verzoek en statusbewijs konden niet gezamenlijk worden bevestigd.",
           },
@@ -309,6 +322,7 @@ export async function POST(
         return respond(
           request,
           {
+            code: "DELETION_START_RECONFIRMATION_REQUIRED",
             error:
               "De startbevestiging is ongeldig of niet meer recent genoeg. Controleer eerst de verzoekstatus en bevestig zo nodig opnieuw je wachtwoord.",
           },
@@ -320,6 +334,7 @@ export async function POST(
         return respond(
           request,
           {
+            code: "DELETION_START_STATE_CONFLICT",
             error:
               "Dit verzoek kan niet als nieuwe uitvoering worden gestart. Controleer de bestaande voortgang.",
           },
@@ -360,7 +375,10 @@ export async function POST(
     if (error instanceof InvalidBodyError) {
       return respond(
         request,
-        { error: "De startaanvraag heeft een ongeldig formaat." },
+        {
+          code: "DELETION_START_INVALID_FORMAT",
+          error: "De startaanvraag heeft een ongeldig formaat.",
+        },
         400
       );
     }

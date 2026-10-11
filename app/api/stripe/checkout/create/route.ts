@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
-import { hasSingleLessonPaymentAttempt } from "@/lib/single-lesson-payment-guard";
 import { createClient } from "@supabase/supabase-js";
 
+import { hasSingleLessonPaymentAttempt } from "@/lib/single-lesson-payment-guard";
+
 export const runtime = "nodejs";
+
 const ALLOWED_ORIGINS = new Set([
   "https://www.gowtrain.com",
   "https://gowtrain.com",
@@ -42,7 +44,10 @@ export async function OPTIONS(
   if (!origin || !ALLOWED_ORIGINS.has(origin)) {
     return applyCors(
       NextResponse.json(
-        { error: "Deze web-origin is niet toegestaan." },
+        {
+          code: "HOSTED_CHECKOUT_ORIGIN_FORBIDDEN",
+          error: "Deze web-origin is niet toegestaan.",
+        },
         { status: 403 }
       ),
       null
@@ -63,7 +68,10 @@ export async function POST(
   if (origin && !ALLOWED_ORIGINS.has(origin)) {
     return applyCors(
       NextResponse.json(
-        { error: "Deze web-origin is niet toegestaan." },
+        {
+          code: "HOSTED_CHECKOUT_ORIGIN_FORBIDDEN",
+          error: "Deze web-origin is niet toegestaan.",
+        },
         { status: 403 }
       ),
       null
@@ -71,13 +79,14 @@ export async function POST(
   }
 
   /*
-   * De bestaande betaalfunctie blijft de gebruiker
-   * controleren via het Supabase Bearer-token.
+   * De bestaande betaalfunctie controleert de gebruiker
+   * via het Supabase Bearer-token.
    */
   const response = await handleCheckoutRequest(request);
 
   return applyCors(response, origin);
 }
+
 function getRequiredEnv(name: string): string {
   const value = process.env[name];
 
@@ -107,12 +116,16 @@ const supabaseServiceRoleKey = getRequiredEnv(
 
 const stripe = new Stripe(stripeSecretKey);
 
-const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false,
-  },
-});
+const supabaseAdmin = createClient(
+  supabaseUrl,
+  supabaseServiceRoleKey,
+  {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  }
+);
 
 type RequestBody = {
   bookingId?: string;
@@ -148,6 +161,10 @@ type BookingForCheckout = {
   } | null;
 };
 
+/*
+ * Bestaande Checkout-productomschrijving behouden.
+ * Deze stap vertaalt uitsluitend de foutmeldingen.
+ */
 function formatTrainingDate(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
     weekday: "long",
@@ -167,24 +184,31 @@ async function handleCheckoutRequest(
 
     if (!authorizationHeader?.startsWith("Bearer ")) {
       return NextResponse.json(
-        { error: "Je bent niet ingelogd." },
+        {
+          code: "HOSTED_CHECKOUT_AUTH_REQUIRED",
+          error: "Je bent niet ingelogd.",
+        },
         { status: 401 }
       );
     }
 
     const accessToken = authorizationHeader.replace("Bearer ", "");
 
-    const supabaseAuth = createClient(supabaseUrl, supabaseAnonKey, {
-      global: {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
+    const supabaseAuth = createClient(
+      supabaseUrl,
+      supabaseAnonKey,
+      {
+        global: {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
         },
-      },
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    });
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      }
+    );
 
     const {
       data: { user },
@@ -193,103 +217,124 @@ async function handleCheckoutRequest(
 
     if (userError || !user) {
       return NextResponse.json(
-        { error: "Je sessie is verlopen. Log opnieuw in." },
+        {
+          code: "HOSTED_CHECKOUT_SESSION_EXPIRED",
+          error: "Je sessie is verlopen. Log opnieuw in.",
+        },
         { status: 401 }
       );
     }
 
     const body = (await request.json()) as RequestBody;
-const bookingId = body.bookingId?.trim();
+    const bookingId = body.bookingId?.trim();
 
-if (
-  body.returnTarget !== undefined &&
-  body.returnTarget !== "expo-web-local"
-) {
-  return NextResponse.json(
-    { error: "Ongeldige terugkeerbestemming." },
-    { status: 400 }
-  );
-}
-
-const returnToLocalApp = body.returnTarget === "expo-web-local";
-
-/*
- * Lokale terugkeer uitsluitend voor Stripe-testbetalingen.
- * De client mag geen willekeurige terugkeer-URL opgeven.
- */
-if (
-  returnToLocalApp &&
-  !(
-    stripeSecretKey.startsWith("sk_test_") ||
-    stripeSecretKey.startsWith("rk_test_")
-  )
-) {
-  return NextResponse.json(
-    { error: "Lokale app-terugkeer is alleen toegestaan in testmodus." },
-    { status: 403 }
-  );
-}
-
-    if (!bookingId) {
+    if (
+      body.returnTarget !== undefined &&
+      body.returnTarget !== "expo-web-local"
+    ) {
       return NextResponse.json(
-        { error: "Boeking ontbreekt." },
+        {
+          code: "SINGLE_CHECKOUT_RETURN_TARGET_INVALID",
+          error: "Ongeldige terugkeerbestemming.",
+        },
         { status: 400 }
       );
     }
 
-    const { data: bookingData, error: bookingError } = await supabaseAdmin
-      .from("bookings")
-      .select(
-        `
-          id,
-          trainer_id,
-          player_id,
-          player_email,
-          player_name,
-          status,
-          hold_expires_at,
-          total_price_cents,
-          currency,
-          stripe_checkout_session_id,
+    const returnToLocalApp = body.returnTarget === "expo-web-local";
 
-          trainers (
-            name,
-            stripe_payouts_enabled
-          ),
-
-          availability_slots (
-            starts_at,
-            ends_at,
-            sport,
-            max_participants,
-
-            venues (
-              name,
-              city
-            )
-          )
-        `
+    /*
+     * Lokale terugkeer uitsluitend voor Stripe-testbetalingen.
+     * De client mag geen willekeurige terugkeer-URL opgeven.
+     */
+    if (
+      returnToLocalApp &&
+      !(
+        stripeSecretKey.startsWith("sk_test_") ||
+        stripeSecretKey.startsWith("rk_test_")
       )
-      .eq("id", bookingId)
-      .maybeSingle();
+    ) {
+      return NextResponse.json(
+        {
+          code: "SINGLE_CHECKOUT_LOCAL_RETURN_TEST_ONLY",
+          error:
+            "Lokale app-terugkeer is alleen toegestaan in testmodus.",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (!bookingId) {
+      return NextResponse.json(
+        {
+          code: "SINGLE_CHECKOUT_BOOKING_REQUIRED",
+          error: "Boeking ontbreekt.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const { data: bookingData, error: bookingError } =
+      await supabaseAdmin
+        .from("bookings")
+        .select(
+          `
+            id,
+            trainer_id,
+            player_id,
+            player_email,
+            player_name,
+            status,
+            hold_expires_at,
+            total_price_cents,
+            currency,
+            stripe_checkout_session_id,
+
+            trainers (
+              name,
+              stripe_payouts_enabled
+            ),
+
+            availability_slots (
+              starts_at,
+              ends_at,
+              sport,
+              max_participants,
+
+              venues (
+                name,
+                city
+              )
+            )
+          `
+        )
+        .eq("id", bookingId)
+        .maybeSingle();
 
     if (bookingError || !bookingData) {
-      console.error("Booking ophalen voor Checkout fout:", bookingError?.message);
+      console.error(
+        "Booking ophalen voor Checkout fout:",
+        bookingError?.message
+      );
 
       return NextResponse.json(
-        { error: "Deze boeking kon niet worden gevonden." },
+        {
+          code: "SINGLE_CHECKOUT_BOOKING_NOT_FOUND",
+          error: "Deze boeking kon niet worden gevonden.",
+        },
         { status: 404 }
       );
     }
 
     const booking = bookingData as unknown as BookingForCheckout;
 
-    /*
-      Alleen de speler die de booking heeft gemaakt mag betalen.
-    */
+    // Alleen de speler die de boeking heeft gemaakt mag betalen.
     if (booking.player_id !== user.id) {
       return NextResponse.json(
-        { error: "Je mag deze boeking niet betalen." },
+        {
+          code: "SINGLE_CHECKOUT_BOOKING_FORBIDDEN",
+          error: "Je mag deze boeking niet betalen.",
+        },
         { status: 403 }
       );
     }
@@ -316,7 +361,10 @@ if (
 
     if (booking.status !== "payment_pending") {
       return NextResponse.json(
-        { error: "Deze boeking wacht niet meer op betaling." },
+        {
+          code: "SINGLE_CHECKOUT_NOT_PAYMENT_PENDING",
+          error: "Deze boeking wacht niet meer op betaling.",
+        },
         { status: 400 }
       );
     }
@@ -327,6 +375,7 @@ if (
     ) {
       return NextResponse.json(
         {
+          code: "SINGLE_CHECKOUT_RESERVATION_EXPIRED",
           error:
             "Je tijdelijke reservering is verlopen. Kies opnieuw een beschikbaar moment.",
         },
@@ -337,6 +386,7 @@ if (
     if (!booking.trainers?.stripe_payouts_enabled) {
       return NextResponse.json(
         {
+          code: "SINGLE_CHECKOUT_TRAINER_NOT_READY",
           error:
             "De trainer heeft uitbetalingen nog niet ingesteld. Kies later opnieuw een moment.",
         },
@@ -346,19 +396,24 @@ if (
 
     if (!booking.availability_slots) {
       return NextResponse.json(
-        { error: "De gegevens van dit trainingsmoment ontbreken." },
+        {
+          code: "SINGLE_CHECKOUT_SLOT_MISSING",
+          error: "De gegevens van dit trainingsmoment ontbreken.",
+        },
         { status: 400 }
       );
     }
 
     /*
-      Als er al een actieve Checkout Session bestaat, hergebruiken we die.
-    */
+     * Bestaande sessiehergebruiklogica behouden.
+     * Geen wijziging aan herstelgedrag in deze vertaalstap.
+     */
     if (booking.stripe_checkout_session_id) {
       try {
-        const existingSession = await stripe.checkout.sessions.retrieve(
-          booking.stripe_checkout_session_id
-        );
+        const existingSession =
+          await stripe.checkout.sessions.retrieve(
+            booking.stripe_checkout_session_id
+          );
 
         if (
           existingSession.status === "open" &&
@@ -371,7 +426,10 @@ if (
           });
         }
       } catch (e) {
-        console.warn("Bestaande Stripe sessie ophalen mislukt, nieuwe maken:", e);
+        console.warn(
+          "Bestaande Stripe sessie ophalen mislukt, nieuwe maken:",
+          e
+        );
       }
     }
 
@@ -388,27 +446,31 @@ if (
       .join(" · ");
 
     /*
-      Stripe Checkout eist dat expires_at MINIMAAL 30 minuten in de toekomst ligt.
-      Daarom garanderen we nu dat expiresAt altijd minimaal nu + 30 min (+ 5 sec) is.
-    */
+     * Bestaande minimale geldigheid en marge behouden.
+     */
     const nowInSeconds = Math.floor(Date.now() / 1000);
     const holdExpiresInSeconds = Math.floor(
       new Date(booking.hold_expires_at).getTime() / 1000
     );
-    const expiresAt = Math.max(holdExpiresInSeconds, nowInSeconds + 1805);
+    const expiresAt = Math.max(
+      holdExpiresInSeconds,
+      nowInSeconds + 1805
+    );
 
     const appUrl = getAppUrl();
+
     const localReturnUrl =
-  "http://localhost:8081/checkout-return" +
-  `?bookingId=${encodeURIComponent(booking.id)}`;
+      "http://localhost:8081/checkout-return" +
+      `?bookingId=${encodeURIComponent(booking.id)}`;
 
-const successUrl = returnToLocalApp
-  ? localReturnUrl
-  : `${appUrl}/boeken/succes?session_id={CHECKOUT_SESSION_ID}`;
+    const successUrl = returnToLocalApp
+      ? localReturnUrl
+      : `${appUrl}/boeken/succes?session_id={CHECKOUT_SESSION_ID}`;
 
-const cancelUrl = returnToLocalApp
-  ? `${localReturnUrl}&cancelled=1`
-  : `${appUrl}/mijn-boekingen`;
+    const cancelUrl = returnToLocalApp
+      ? `${localReturnUrl}&cancelled=1`
+      : `${appUrl}/mijn-boekingen`;
+
     const session = await stripe.checkout.sessions.create(
       {
         mode: "payment",
@@ -431,18 +493,18 @@ const cancelUrl = returnToLocalApp
         ],
 
         metadata: {
-        gowtrain_booking_id: booking.id,
-        gowtrain_trainer_id: booking.trainer_id,
-        gowtrain_funds_flow: "separate_transfers_v1",
-      },
-
-      payment_intent_data: {
-        metadata: {
           gowtrain_booking_id: booking.id,
           gowtrain_trainer_id: booking.trainer_id,
           gowtrain_funds_flow: "separate_transfers_v1",
         },
-      },
+
+        payment_intent_data: {
+          metadata: {
+            gowtrain_booking_id: booking.id,
+            gowtrain_trainer_id: booking.trainer_id,
+            gowtrain_funds_flow: "separate_transfers_v1",
+          },
+        },
 
         success_url: successUrl,
         cancel_url: cancelUrl,
@@ -456,7 +518,10 @@ const cancelUrl = returnToLocalApp
 
     if (!session.url) {
       return NextResponse.json(
-        { error: "Stripe kon geen betaalpagina maken." },
+        {
+          code: "SINGLE_CHECKOUT_URL_MISSING",
+          error: "Stripe kon geen betaalpagina maken.",
+        },
         { status: 500 }
       );
     }
@@ -476,7 +541,11 @@ const cancelUrl = returnToLocalApp
       );
 
       return NextResponse.json(
-        { error: "De betaalpagina kon niet worden gekoppeld aan je boeking." },
+        {
+          code: "SINGLE_CHECKOUT_ATTACHMENT_FAILED",
+          error:
+            "De betaalpagina kon niet worden gekoppeld aan je boeking.",
+        },
         { status: 500 }
       );
     }
@@ -489,6 +558,7 @@ const cancelUrl = returnToLocalApp
 
     return NextResponse.json(
       {
+        code: "SINGLE_CHECKOUT_OPEN_NOT_CONFIRMED",
         error:
           "De betaalpagina kon niet worden geopend. Probeer het opnieuw.",
       },
