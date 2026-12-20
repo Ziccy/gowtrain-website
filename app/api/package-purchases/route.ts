@@ -38,7 +38,7 @@ function json(
   });
 }
 
-export async function GET(
+async function handlePackagePurchases(
   request: NextRequest
 ): Promise<NextResponse> {
   try {
@@ -313,9 +313,10 @@ export async function GET(
        * gebruikersgegevens naar de browser sturen.
        */
       return {
-        purchaseId: purchase.id,
-        packageTitle: purchase.package_title,
-        lessonCount: purchase.lesson_count,
+  purchaseId: purchase.id,
+  packageTitle: purchase.package_title,
+  paidAt: purchase.paid_at,
+  lessonCount: purchase.lesson_count,
         participantCount: purchase.participant_count,
         totalPriceCents: purchase.total_price_cents,
         currency: purchase.currency,
@@ -355,4 +356,101 @@ export async function GET(
       503
     );
   }
+}
+/* ONDERSTEUNING WEBSITE EN EXPO-WEB */
+
+const ALLOWED_ORIGINS = new Set([
+  "https://www.gowtrain.com",
+  "https://gowtrain.com",
+  "http://localhost:8081",
+]);
+
+function applyCors(
+  response: NextResponse,
+  origin: string | null
+): NextResponse {
+  response.headers.append("Vary", "Origin");
+
+  response.headers.set(
+    "Cache-Control",
+    "no-store"
+  );
+
+  if (
+    origin &&
+    ALLOWED_ORIGINS.has(origin)
+  ) {
+    response.headers.set(
+      "Access-Control-Allow-Origin",
+      origin
+    );
+
+    response.headers.set(
+      "Access-Control-Allow-Methods",
+      "GET, OPTIONS"
+    );
+
+    response.headers.set(
+      "Access-Control-Allow-Headers",
+      "Authorization, Content-Type"
+    );
+  }
+
+  return response;
+}
+
+export async function OPTIONS(
+  request: NextRequest
+): Promise<NextResponse> {
+  const origin =
+    request.headers.get("origin");
+
+  if (
+    !origin ||
+    !ALLOWED_ORIGINS.has(origin)
+  ) {
+    return applyCors(
+      NextResponse.json(
+        {
+          error: "Deze web-origin is niet toegestaan.",
+        },
+        { status: 403 }
+      ),
+      null
+    );
+  }
+
+  return applyCors(
+    new NextResponse(null, {
+      status: 204,
+    }),
+    origin
+  );
+}
+
+export async function GET(
+  request: NextRequest
+): Promise<NextResponse> {
+  const origin =
+    request.headers.get("origin");
+
+  if (
+    origin &&
+    !ALLOWED_ORIGINS.has(origin)
+  ) {
+    return applyCors(
+      NextResponse.json(
+        {
+          error: "Deze web-origin is niet toegestaan.",
+        },
+        { status: 403 }
+      ),
+      null
+    );
+  }
+
+  const response =
+    await handlePackagePurchases(request);
+
+  return applyCors(response, origin);
 }
