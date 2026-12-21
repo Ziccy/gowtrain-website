@@ -14,6 +14,10 @@ const SESSION_PATTERN = /^cs_test_[A-Za-z0-9]+$/;
 const INTENT_PATTERN = /^pi_[A-Za-z0-9]+$/;
 const CHARGE_PATTERN = /^(ch|py)_[A-Za-z0-9]+$/;
 
+type SupportedCaptureMethod =
+  | "automatic"
+  | "automatic_async";
+
 type EmbeddedPaymentAttempt = {
   id: string;
   booking_id: string;
@@ -74,7 +78,7 @@ type EmbeddedIntentEvidence = {
   amount: number;
   amount_received: number;
   currency: string;
-  capture_method: "automatic";
+  capture_method: SupportedCaptureMethod;
   latest_charge: string;
   metadata: Record<string, string>;
   transfer_data: null;
@@ -138,11 +142,23 @@ export type VerifiedSingleEmbeddedPayment =
 /* Algemene helpers                                                            */
 /* -------------------------------------------------------------------------- */
 
+function verificationError(code: string): never {
+  console.error(
+    "Gowtrain Embedded-betalingsverificatie mislukt.",
+    {
+      revision: "embedded-verification-v2",
+      code,
+    }
+  );
+
+  throw new Error(code);
+}
+
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
 
   if (!value) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_CONFIGURATION_MISSING"
     );
   }
@@ -161,8 +177,8 @@ function isObject(
   value: unknown
 ): value is Record<string, unknown> {
   return (
-    value !== null &&
     typeof value === "object" &&
+    value !== null &&
     !Array.isArray(value)
   );
 }
@@ -171,6 +187,15 @@ function validTime(value: unknown): value is string {
   return (
     typeof value === "string" &&
     Number.isFinite(Date.parse(value))
+  );
+}
+
+function isSupportedCaptureMethod(
+  value: unknown
+): value is SupportedCaptureMethod {
+  return (
+    value === "automatic" ||
+    value === "automatic_async"
   );
 }
 
@@ -248,7 +273,7 @@ async function readEmbeddedAttempt(
     .maybeSingle();
 
   if (error || !data) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_ATTEMPT_MISSING"
     );
   }
@@ -276,7 +301,7 @@ async function readEmbeddedAttempt(
     data.stripe_idempotency_key !==
       `gowtrain-single-payment/${data.id}`
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_ATTEMPT_INVALID"
     );
   }
@@ -297,7 +322,7 @@ function validateStoredParameters(
     !isObject(parameters) ||
     !validTime(attempt.stripe_session_expires_at)
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_PARAMETERS_MISSING"
     );
   }
@@ -333,7 +358,7 @@ function validateStoredParameters(
     lineItems.length !== 1 ||
     !isObject(lineItems[0])
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_PARAMETERS_MISMATCH"
     );
   }
@@ -347,7 +372,7 @@ function validateStoredParameters(
       attempt.amount_cents ||
     line.price_data.currency !== attempt.currency
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_STORED_PRICE_MISMATCH"
     );
   }
@@ -381,7 +406,7 @@ function validateSession(
       expectedMetadata(attempt)
     )
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_SESSION_MISMATCH"
     );
   }
@@ -390,7 +415,7 @@ function validateSession(
     attempt.stripe_checkout_session_id !== null &&
     attempt.stripe_checkout_session_id !== session.id
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_SESSION_LINK_MISMATCH"
     );
   }
@@ -404,14 +429,34 @@ function validatePaymentIntent(
   intent: Stripe.PaymentIntent,
   intentId: string,
   attempt: EmbeddedPaymentAttempt
-): void {
+): SupportedCaptureMethod {
+  /*
+   * LIVE-017 / LIVE-089
+   *
+   * Stripe Checkout ondersteunt zowel automatic
+   * als automatic_async.
+   *
+   * Handmatige capture blijft uitgesloten.
+   * Het daadwerkelijk ontvangen en geïncasseerde
+   * bedrag wordt afzonderlijk gecontroleerd.
+   */
+
+  if (
+    !isSupportedCaptureMethod(
+      intent.capture_method
+    )
+  ) {
+    verificationError(
+      "SINGLE_EMBEDDED_VERIFY_CAPTURE_UNSUPPORTED"
+    );
+  }
+
   if (
     intent.id !== intentId ||
     intent.object !== "payment_intent" ||
     intent.livemode !== false ||
     intent.amount !== attempt.amount_cents ||
     intent.currency !== attempt.currency ||
-    intent.capture_method !== "automatic" ||
     intent.transfer_data != null ||
     intent.on_behalf_of != null ||
     intent.application_fee_amount != null ||
@@ -420,7 +465,7 @@ function validatePaymentIntent(
       expectedMetadata(attempt)
     )
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_INTENT_MISMATCH"
     );
   }
@@ -429,10 +474,12 @@ function validatePaymentIntent(
     attempt.stripe_payment_intent_id !== null &&
     attempt.stripe_payment_intent_id !== intent.id
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_INTENT_LINK_MISMATCH"
     );
   }
+
+  return intent.capture_method;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -465,7 +512,7 @@ function validateCharge(
     charge.on_behalf_of != null ||
     charge.application_fee != null
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_CHARGE_MISMATCH"
     );
   }
@@ -474,7 +521,7 @@ function validateCharge(
     attempt.stripe_charge_id !== null &&
     attempt.stripe_charge_id !== charge.id
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_CHARGE_LINK_MISMATCH"
     );
   }
@@ -489,15 +536,12 @@ function validateCharge(
  *
  * Deze helper:
  * - haalt actuele gegevens rechtstreeks bij Stripe op;
- * - vertrouwt niet op een browserredirect;
- * - vertrouwt niet op verouderde webhookgegevens;
- * - maakt geen nieuwe betaling aan;
+ * - ondersteunt automatic en automatic_async;
+ * - controleert de werkelijk ontvangen betaling;
+ * - maakt geen nieuwe betalingen aan;
  * - wijzigt geen boekingen of reserveringen;
  * - start geen refunds of trainertransfers;
- * - retourneert uitsluitend noodzakelijke financiële gegevens.
- *
- * Een payment_verified-resultaat bevestigt de Stripe-betaling,
- * maar is nog geen definitieve boekingsbevestiging.
+ * - retourneert geen client secrets.
  */
 
 export async function verifySingleEmbeddedPayment(
@@ -508,7 +552,7 @@ export async function verifySingleEmbeddedPayment(
     !SESSION_PATTERN.test(checkoutSessionId) ||
     checkoutSessionId.length > 255
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_SESSION_ID_INVALID"
     );
   }
@@ -519,7 +563,7 @@ export async function verifySingleEmbeddedPayment(
     !stripeKey.startsWith("sk_test_") &&
     !stripeKey.startsWith("rk_test_")
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_TEST_MODE_REQUIRED"
     );
   }
@@ -542,8 +586,7 @@ export async function verifySingleEmbeddedPayment(
   );
 
   /*
-   * 1. Controleer of de Stripe-sessie al aan een
-   * bestaande betaalpoging gekoppeld is.
+   * 1. Controleer de bestaande registratie.
    */
 
   const {
@@ -559,13 +602,13 @@ export async function verifySingleEmbeddedPayment(
     .maybeSingle();
 
   if (linkedError) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_LINK_LOOKUP_FAILED"
     );
   }
 
   /*
-   * 2. Actuele Checkout Session bij Stripe ophalen.
+   * 2. Actuele Checkout Session ophalen.
    */
 
   let session: Stripe.Checkout.Session;
@@ -575,7 +618,7 @@ export async function verifySingleEmbeddedPayment(
       checkoutSessionId
     );
   } catch {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_SESSION_LOOKUP_FAILED"
     );
   }
@@ -584,7 +627,7 @@ export async function verifySingleEmbeddedPayment(
     session.id !== checkoutSessionId ||
     session.livemode !== false
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_SESSION_IDENTITY_MISMATCH"
     );
   }
@@ -596,12 +639,15 @@ export async function verifySingleEmbeddedPayment(
     session.metadata?.gowtrain_payment_channel;
 
   /*
-   * 3. Andere bestaande betaalroutes niet overnemen.
+   * 3. Andere betaalroutes niet overnemen.
    */
 
   if (!metadataAttemptId) {
-    if (linkedAttempt || metadataChannel === "embedded") {
-      throw new Error(
+    if (
+      linkedAttempt ||
+      metadataChannel === "embedded"
+    ) {
+      verificationError(
         "SINGLE_EMBEDDED_VERIFY_METADATA_MISSING"
       );
     }
@@ -615,14 +661,14 @@ export async function verifySingleEmbeddedPayment(
     !isUuid(metadataAttemptId) ||
     metadataAttemptId !== metadataAttemptId.toLowerCase()
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_METADATA_INVALID"
     );
   }
 
   if (metadataChannel !== "embedded") {
     if (linkedAttempt?.channel === "embedded") {
-      throw new Error(
+      verificationError(
         "SINGLE_EMBEDDED_VERIFY_CHANNEL_MISMATCH"
       );
     }
@@ -639,16 +685,13 @@ export async function verifySingleEmbeddedPayment(
       linkedAttempt.channel !== "embedded"
     )
   ) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_LINK_CONFLICT"
     );
   }
 
   /*
-   * 4. Betaalpoging en vastgelegde parameters controleren.
-   *
-   * Ook een eerdere Stripe-aanmaak waarbij het antwoord
-   * verloren ging, kan via metadata worden herkend.
+   * 4. Betaalpoging en voorbereiding controleren.
    */
 
   const attempt = await readEmbeddedAttempt(
@@ -672,11 +715,7 @@ export async function verifySingleEmbeddedPayment(
       : session.payment_intent?.id ?? null;
 
   /*
-   * 5. Checkout Session zonder PaymentIntent.
-   *
-   * De uitkomst expired is uitsluitend een waargenomen
-   * Stripe-status en geeft niet zelfstandig toestemming
-   * voor vrijgave van een tijdslot.
+   * 5. Checkout zonder PaymentIntent.
    */
 
   if (!intentId) {
@@ -724,7 +763,7 @@ export async function verifySingleEmbeddedPayment(
   }
 
   if (!INTENT_PATTERN.test(intentId)) {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_INTENT_ID_INVALID"
     );
   }
@@ -740,12 +779,12 @@ export async function verifySingleEmbeddedPayment(
       intentId
     );
   } catch {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_INTENT_LOOKUP_FAILED"
     );
   }
 
-  validatePaymentIntent(
+  const captureMethod = validatePaymentIntent(
     intent,
     intentId,
     attempt
@@ -823,15 +862,14 @@ export async function verifySingleEmbeddedPayment(
   }
 
   /*
-   * 8. Betaling geslaagd.
-   *
-   * Checkout Session en PaymentIntent moeten beide
-   * dezelfde definitieve uitkomst bevestigen.
+   * 8. Checkout en PaymentIntent moeten beide
+   * de succesvolle betaling bevestigen.
    */
 
   if (
     session.status !== "complete" ||
     session.payment_status !== "paid" ||
+    session.amount_total !== attempt.amount_cents ||
     intent.amount_received !== attempt.amount_cents
   ) {
     return {
@@ -863,7 +901,7 @@ export async function verifySingleEmbeddedPayment(
   try {
     charge = await stripe.charges.retrieve(chargeId);
   } catch {
-    throw new Error(
+    verificationError(
       "SINGLE_EMBEDDED_VERIFY_CHARGE_LOOKUP_FAILED"
     );
   }
@@ -875,12 +913,6 @@ export async function verifySingleEmbeddedPayment(
     attempt
   );
 
-  /*
-   * Bestaande terugbetalingen of betaalgeschillen
-   * mogen niet leiden tot een nieuwe automatische
-   * boekingsbevestiging.
-   */
-
   const requiresFinancialReview =
     charge.refunded ||
     charge.amount_refunded !== 0 ||
@@ -891,11 +923,10 @@ export async function verifySingleEmbeddedPayment(
     attempt.review_code !== null;
 
   /*
-   * 10. Alleen noodzakelijke financiële gegevens
-   * doorgeven aan de latere databasebevestiging.
+   * 10. Financieel bewijs samenstellen.
    *
-   * Geen client secret, e-mailadres, betaalmethode of
-   * volledige Stripe-objecten retourneren.
+   * De werkelijke capture_method wordt doorgegeven.
+   * Geen vaste of gesimuleerde capture_method gebruiken.
    */
 
   return {
@@ -913,7 +944,7 @@ export async function verifySingleEmbeddedPayment(
       livemode: false,
       status: "complete",
       payment_status: "paid",
-      amount_total: session.amount_total as number,
+      amount_total: session.amount_total,
       currency: attempt.currency,
       expires_at: session.expires_at,
       payment_intent: intent.id,
@@ -928,7 +959,9 @@ export async function verifySingleEmbeddedPayment(
       amount: intent.amount,
       amount_received: intent.amount_received,
       currency: intent.currency,
-      capture_method: "automatic",
+
+      capture_method: captureMethod,
+
       latest_charge: charge.id,
       metadata: expectedMetadata(attempt),
       transfer_data: null,
