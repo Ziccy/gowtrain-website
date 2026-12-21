@@ -1,24 +1,37 @@
 import { timingSafeEqual } from "node:crypto";
+
 import { NextRequest, NextResponse } from "next/server";
+
 import {
   createClient,
   type SupabaseClient,
 } from "@supabase/supabase-js";
 
-import { closeExpiredSingleLessonPayment } from
-  "@/lib/close-expired-single-lesson-payment";
+import {
+  closeExpiredSingleLessonPayment,
+} from "@/lib/close-expired-single-lesson-payment";
+
+import {
+  processEmbeddedPaymentCleanup,
+  type EmbeddedCleanupResult,
+} from "@/lib/process-embedded-payment-cleanup";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 90;
 
-const WORKER_REVISION = "single-payment-cleanup-v3";
+const WORKER_REVISION = "single-payment-cleanup-v4";
 
 const UNSTARTED_BATCH_LIMIT = 25;
+
 const UNSTARTED_BATCH_TIMEOUT_MS = 30_000;
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/* -------------------------------------------------------------------------- */
+/* Types                                                                       */
+/* -------------------------------------------------------------------------- */
 
 type Outcome =
   | "not_due"
@@ -84,6 +97,10 @@ type StripeCleanupResult =
       outcome: Outcome | null;
     };
 
+/* -------------------------------------------------------------------------- */
+/* Algemene helpers                                                            */
+/* -------------------------------------------------------------------------- */
+
 function json(
   body: Record<string, unknown>,
   status = 200
@@ -137,11 +154,15 @@ function secretMatches(
   supplied: string | null,
   expected: string
 ): boolean {
-  if (!supplied || !/^[0-9a-f]{64}$/i.test(supplied)) {
+  if (
+    !supplied ||
+    !/^[0-9a-f]{64}$/i.test(supplied)
+  ) {
     return false;
   }
 
   const actualBytes = Buffer.from(supplied, "utf8");
+
   const expectedBytes = Buffer.from(expected, "utf8");
 
   return (
@@ -151,7 +172,7 @@ function secretMatches(
 }
 
 /* -------------------------------------------------------------------------- */
-/* 1. Resultaat ongebruikte reserveringen valideren                            */
+/* 1. Ongebruikte reserveringen                                                */
 /* -------------------------------------------------------------------------- */
 
 function parseUnstartedBatchSummary(
@@ -168,7 +189,9 @@ function parseUnstartedBatchSummary(
     !isBatchCount(data.skipped) ||
     data.batch_limit !== UNSTARTED_BATCH_LIMIT
   ) {
-    throw new Error("UNSTARTED_BATCH_RESULT_INVALID");
+    throw new Error(
+      "UNSTARTED_BATCH_RESULT_INVALID"
+    );
   }
 
   const accountedFor =
@@ -180,9 +203,12 @@ function parseUnstartedBatchSummary(
 
   if (
     accountedFor !== data.processed ||
-    data.processed + data.skipped > UNSTARTED_BATCH_LIMIT
+    data.processed + data.skipped >
+      UNSTARTED_BATCH_LIMIT
   ) {
-    throw new Error("UNSTARTED_BATCH_TOTALS_INVALID");
+    throw new Error(
+      "UNSTARTED_BATCH_TOTALS_INVALID"
+    );
   }
 
   return {
@@ -197,10 +223,6 @@ function parseUnstartedBatchSummary(
   };
 }
 
-/* -------------------------------------------------------------------------- */
-/* 2. Verlopen native reserveringen zonder Stripe-voorbereiding                  */
-/* -------------------------------------------------------------------------- */
-
 async function processUnstartedPayments(
   admin: SupabaseClient
 ): Promise<UnstartedBatchResult> {
@@ -212,11 +234,15 @@ async function processUnstartedPayments(
 
   try {
     /*
-     * De database selecteert uitsluitend verlopen native
-     * testreserveringen zonder geregistreerde Stripe-aanvraag.
+     * LIVE-001 / LIVE-002 / LIVE-004 / LIVE-081
      *
-     * Geen boekings-ID of betaalgegevens vanuit de HTTP-aanvraag.
-     * Geen Stripe-aanroep vanuit dit onderdeel.
+     * Gezamenlijke databaseverwerking voor:
+     *
+     * - ongebruikte PaymentSheet-reserveringen;
+     * - ongebruikte Embedded-reserveringen.
+     *
+     * Uitsluitend wanneer geen Stripe-voorbereiding
+     * of financiële registratie aanwezig is.
      */
 
     const { data, error } = await admin
@@ -224,15 +250,12 @@ async function processUnstartedPayments(
       .abortSignal(controller.signal);
 
     if (error) {
-      throw new Error("UNSTARTED_BATCH_NOT_CONFIRMED");
+      throw new Error(
+        "UNSTARTED_BATCH_NOT_CONFIRMED"
+      );
     }
 
     const summary = parseUnstartedBatchSummary(data);
-
-    /*
-     * Een succesvolle RPC kan afzonderlijke verwerkingsfouten
-     * bevatten. Deze niet presenteren als volledig geslaagd.
-     */
 
     if (summary.errors > 0) {
       return {
@@ -250,10 +273,8 @@ async function processUnstartedPayments(
     };
   } catch {
     /*
-     * Een time-out of verloren antwoord bewijst niet dat
-     * de databasetransactie niet is uitgevoerd.
-     *
-     * Daarom geen directe herhaling vanuit deze aanvraag.
+     * Geen directe herhaling bij een onzekere uitkomst.
+     * De database kan de opdracht al hebben verwerkt.
      */
 
     return {
@@ -268,7 +289,7 @@ async function processUnstartedPayments(
 }
 
 /* -------------------------------------------------------------------------- */
-/* 3. Bestaande native betalingen met gekoppelde PaymentIntent                  */
+/* 2. Gestarte native PaymentSheet-betalingen                                  */
 /* -------------------------------------------------------------------------- */
 
 async function processStripePayment(
@@ -284,7 +305,7 @@ async function processStripePayment(
 
   try {
     /*
-     * Deze bestaande claimfunctie selecteert uitsluitend
+     * De database selecteert uitsluitend native
      * betaalpogingen met een gekoppelde PaymentIntent.
      */
 
@@ -294,10 +315,15 @@ async function processStripePayment(
       );
 
     if (claimError || !isObject(claim)) {
-      throw new Error("CLEANUP_CLAIM_NOT_CONFIRMED");
+      throw new Error(
+        "CLEANUP_CLAIM_NOT_CONFIRMED"
+      );
     }
 
-    if (claim.state === "idle" || claim.state === "busy") {
+    if (
+      claim.state === "idle" ||
+      claim.state === "busy"
+    ) {
       return {
         success: true,
         state: claim.state,
@@ -311,7 +337,9 @@ async function processStripePayment(
       !isUuid(claim.booking_id) ||
       !isUuid(claim.claim_token) ||
       typeof claim.lease_expires_at !== "string" ||
-      !Number.isFinite(Date.parse(claim.lease_expires_at))
+      !Number.isFinite(
+        Date.parse(claim.lease_expires_at)
+      )
     ) {
       throw new Error("CLEANUP_CLAIM_INVALID");
     }
@@ -337,20 +365,24 @@ async function processStripePayment(
 
     stage = "verify_claim";
 
-    const { data: job, error: jobError } = await admin
-      .from("single_payment_cleanup_jobs")
-      .select("attempt_id, lease_expires_at")
-      .eq("attempt_id", attemptId)
-      .eq("claim_token", claimToken)
-      .maybeSingle();
+    const { data: job, error: jobError } =
+      await admin
+        .from("single_payment_cleanup_jobs")
+        .select("attempt_id, lease_expires_at")
+        .eq("attempt_id", attemptId)
+        .eq("claim_token", claimToken)
+        .maybeSingle();
 
     if (
       jobError ||
       !job ||
       job.attempt_id !== attemptId ||
       typeof job.lease_expires_at !== "string" ||
-      !Number.isFinite(Date.parse(job.lease_expires_at)) ||
-      Date.parse(job.lease_expires_at) <= Date.now() + 90_000
+      !Number.isFinite(
+        Date.parse(job.lease_expires_at)
+      ) ||
+      Date.parse(job.lease_expires_at) <=
+        Date.now() + 90_000
     ) {
       throw new Error(
         "CLEANUP_CLAIM_NO_LONGER_CONFIRMED"
@@ -383,8 +415,10 @@ async function processStripePayment(
       !isUuid(attempt.player_id) ||
       attempt.channel !== "paymentsheet" ||
       attempt.stripe_livemode !== false ||
-      attempt.funds_flow !== "separate_transfers_v1" ||
-      typeof attempt.stripe_payment_intent_id !== "string" ||
+      attempt.funds_flow !==
+        "separate_transfers_v1" ||
+      typeof attempt.stripe_payment_intent_id !==
+        "string" ||
       !/^pi_[A-Za-z0-9]+$/.test(
         attempt.stripe_payment_intent_id
       ) ||
@@ -397,16 +431,10 @@ async function processStripePayment(
 
     stage = "close_expired_payment";
 
-    /*
-     * Geen nieuwe PaymentIntent aanmaken.
-     *
-     * De bestaande helper controleert de actuele Stripe-status,
-     * eventuele succesvolle betaling en veilige annulering.
-     */
-
-    const closed = await closeExpiredSingleLessonPayment(
-      attemptId
-    );
+    const closed =
+      await closeExpiredSingleLessonPayment(
+        attemptId
+      );
 
     if (
       closed.attemptId !== attemptId ||
@@ -422,10 +450,14 @@ async function processStripePayment(
 
     stage = "finish_claim";
 
-    const recorded = await finishClaim(executionOutcome);
+    const recorded = await finishClaim(
+      executionOutcome
+    );
 
     if (!recorded) {
-      throw new Error("CLEANUP_FINISH_NOT_CONFIRMED");
+      throw new Error(
+        "CLEANUP_FINISH_NOT_CONFIRMED"
+      );
     }
 
     return {
@@ -436,12 +468,12 @@ async function processStripePayment(
       diagnosticRecorded: true,
     };
   } catch {
-    /*
-     * Alleen de diagnostische afronding opnieuw proberen.
-     * De financiële handeling zelf nooit blind herhalen.
-     */
-
     let diagnosticRecorded = false;
+
+    /*
+     * Alleen administratieve afronding proberen.
+     * Geen financiële Stripe-opdracht herhalen.
+     */
 
     if (finishClaim) {
       try {
@@ -464,12 +496,53 @@ async function processStripePayment(
 }
 
 /* -------------------------------------------------------------------------- */
+/* 3. Gestarte Embedded Checkout-betalingen                                    */
+/* -------------------------------------------------------------------------- */
+
+async function processWebsitePayment(
+  admin: SupabaseClient
+): Promise<EmbeddedCleanupResult> {
+  try {
+    /*
+     * Afzonderlijke gezamenlijke helper voor:
+     *
+     * - herstel van onderbroken sessieaanmaak;
+     * - actuele Stripe-statuscontrole;
+     * - gecontroleerde sessiebeëindiging;
+     * - automatische betalingsbevestiging;
+     * - administratieve afsluiting;
+     * - hercontroles en beoordelingsgevallen.
+     */
+
+    return await processEmbeddedPaymentCleanup(
+      admin
+    );
+  } catch {
+    /*
+     * Een onverwachte fout in de websiteverwerking
+     * mag de overige betalingen niet onderbreken.
+     */
+
+    return {
+      success: false,
+      state: "error",
+      processed: 0,
+      stage: "embedded_unexpected_error",
+      diagnosticRecorded: false,
+      outcome: null,
+    };
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /* 4. Centrale automatische worker                                             */
 /* -------------------------------------------------------------------------- */
 
 export async function POST(
   request: NextRequest
 ): Promise<NextResponse> {
+  const startedAt = Date.now();
+
   if (
     process.env.SINGLE_PAYMENT_CLEANUP_WORKER_ENABLED !==
     "true"
@@ -482,16 +555,19 @@ export async function POST(
 
   const localDevelopment =
     process.env.NODE_ENV === "development" &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(
-      request.nextUrl.hostname
-    );
+    [
+      "localhost",
+      "127.0.0.1",
+      "[::1]",
+    ].includes(request.nextUrl.hostname);
 
   const deployedWebsite =
     process.env.NODE_ENV === "production" &&
     request.nextUrl.protocol === "https:" &&
-    ["www.gowtrain.com", "gowtrain.com"].includes(
-      request.nextUrl.hostname
-    );
+    [
+      "www.gowtrain.com",
+      "gowtrain.com",
+    ].includes(request.nextUrl.hostname);
 
   if (!localDevelopment && !deployedWebsite) {
     return json(
@@ -507,13 +583,17 @@ export async function POST(
     );
   }
 
+  let stage = "configuration";
+
   try {
     const secret = requiredEnv(
       "SINGLE_PAYMENT_CLEANUP_WORKER_SECRET"
     );
 
     if (!/^[0-9a-f]{64}$/i.test(secret)) {
-      throw new Error("CLEANUP_SECRET_FORMAT_INVALID");
+      throw new Error(
+        "CLEANUP_SECRET_FORMAT_INVALID"
+      );
     }
 
     if (
@@ -542,17 +622,23 @@ export async function POST(
 
     /*
      * LIVE-008:
-     * Stripe Live wordt in de afzonderlijke productiefase
-     * gecontroleerd geïmplementeerd.
+     * Alleen de huidige Stripe-testomgeving.
+     *
+     * Productieondersteuning wordt gezamenlijk
+     * geïmplementeerd in het financiële werkblok.
      */
 
-    const stripeKey = requiredEnv("STRIPE_SECRET_KEY");
+    const stripeKey = requiredEnv(
+      "STRIPE_SECRET_KEY"
+    );
 
     if (
       !stripeKey.startsWith("sk_test_") &&
       !stripeKey.startsWith("rk_test_")
     ) {
-      throw new Error("CLEANUP_TEST_MODE_REQUIRED");
+      throw new Error(
+        "CLEANUP_TEST_MODE_REQUIRED"
+      );
     }
 
     const admin = createClient(
@@ -567,140 +653,325 @@ export async function POST(
       }
     );
 
+    stage = "payment_processing";
+
     /*
-     * Twee afzonderlijke verwerkingsroutes:
+     * Drie onafhankelijke verwerkingsroutes.
      *
-     * A. Ongebruikte reserveringen zonder Stripe-voorbereiding.
-     * B. Betaalpogingen met bestaande PaymentIntent.
+     * A. Ongebruikte native en Embedded-reserveringen.
+     * B. Native betalingen met gekoppelde PaymentIntent.
+     * C. Gestarte Embedded Checkout-betalingen.
      *
-     * De selecties zijn gescheiden in de database.
-     * Beide onderdelen verwerken hun eigen fouten.
+     * De routes gebruiken afzonderlijke selecties
+     * en gecontroleerde databasevergrendelingen.
      */
 
-    const [unstarted, stripePayment] =
-      await Promise.all([
-        processUnstartedPayments(admin),
-        processStripePayment(admin),
-      ]);
+    const [
+      unstarted,
+      stripePayment,
+      embeddedPayment,
+    ] = await Promise.all([
+      processUnstartedPayments(admin),
+      processStripePayment(admin),
+      processWebsitePayment(admin),
+    ]);
+
+    stage = "result_validation";
+
+    /*
+     * Aantallen per betaalroute.
+     */
 
     const unstartedProcessed =
       unstarted.summary?.processed ?? 0;
 
-    const stripeProcessed = stripePayment.success
-      ? stripePayment.processed
-      : 0;
+    const nativeProcessed =
+      stripePayment.success
+        ? stripePayment.processed
+        : 0;
+
+    const embeddedProcessed =
+      embeddedPayment.processed;
 
     const processed =
-      unstartedProcessed + stripeProcessed;
+      unstartedProcessed +
+      nativeProcessed +
+      embeddedProcessed;
+
+    /*
+     * Alleen bevestigde uitkomsten meetellen
+     * bij resultaten en financiële totalen.
+     */
+
+    const nativeOutcome =
+      "outcome" in stripePayment
+        ? stripePayment.outcome
+        : null;
+
+    const embeddedOutcome =
+      "outcome" in embeddedPayment
+        ? embeddedPayment.outcome
+        : null;
+
+    const closed =
+      (unstarted.summary?.closed ?? 0) +
+      (
+        stripePayment.success &&
+        nativeOutcome === "closed"
+          ? 1
+          : 0
+      ) +
+      (
+        embeddedPayment.success &&
+        embeddedOutcome === "closed"
+          ? 1
+          : 0
+      );
+
+    const alreadyClosed =
+      (unstarted.summary?.alreadyClosed ?? 0) +
+      (
+        stripePayment.success &&
+        nativeOutcome === "already_closed"
+          ? 1
+          : 0
+      ) +
+      (
+        embeddedPayment.success &&
+        embeddedOutcome === "already_closed"
+          ? 1
+          : 0
+      );
+
+    const paymentsApplied =
+      (
+        stripePayment.success &&
+        nativeOutcome === "payment_applied"
+          ? 1
+          : 0
+      ) +
+      (
+        embeddedPayment.success &&
+        embeddedOutcome === "payment_applied"
+          ? 1
+          : 0
+      );
+
+    const paymentsPending =
+      (
+        stripePayment.success &&
+        nativeOutcome === "payment_pending"
+          ? 1
+          : 0
+      ) +
+      (
+        embeddedPayment.success &&
+        embeddedOutcome === "payment_pending"
+          ? 1
+          : 0
+      );
+
+    const sessionsRecovered =
+      embeddedPayment.success &&
+      embeddedOutcome === "session_recovered"
+        ? 1
+        : 0;
 
     const requiresReview =
       (unstarted.summary?.requiresReview ?? 0) +
       (
         stripePayment.success &&
-        stripePayment.state === "checked" &&
-        stripePayment.outcome === "requires_review"
+        nativeOutcome === "requires_review"
+          ? 1
+          : 0
+      ) +
+      (
+        embeddedPayment.success &&
+        embeddedOutcome === "requires_review"
           ? 1
           : 0
       );
 
     const successful =
-      unstarted.success && stripePayment.success;
+      unstarted.success &&
+      stripePayment.success &&
+      embeddedPayment.success;
+
+    const durationMs = Date.now() - startedAt;
 
     /*
-     * Alleen technische samenvattingen loggen.
-     * Geen persoonsgegevens, claimtokens, betaalreferenties,
-     * Stripe-objecten of geheime sleutels.
+     * Een volle batch kan wijzen op achterstanden.
+     * Dit is een signaal voor capaciteitscontrole,
+     * geen bewijs dat er nog werk klaarstaat.
+     */
+
+    const batchLimitReached =
+      unstarted.summary !== null &&
+      unstarted.summary.processed +
+        unstarted.summary.skipped >=
+        UNSTARTED_BATCH_LIMIT;
+
+    const summary = {
+      processed,
+      closed,
+      alreadyClosed,
+      paymentsApplied,
+      paymentsPending,
+      sessionsRecovered,
+      requiresReview,
+      batchLimitReached,
+      durationMs,
+    };
+
+    /*
+     * Uitsluitend technische totalen registreren.
+     *
+     * Geen namen, e-mailadressen, Stripe-objecten,
+     * betaalreferenties, claimtokens of client secrets.
      */
 
     const diagnosticSummary = {
       workerRevision: WORKER_REVISION,
+
       successful,
+
+      ...summary,
+
       unstartedProcessed:
         unstarted.summary?.processed ?? null,
-      unstartedClosed:
-        unstarted.summary?.closed ?? null,
+
       unstartedErrors:
         unstarted.summary?.errors ?? null,
+
       unstartedSkipped:
         unstarted.summary?.skipped ?? null,
-      stripeState: stripePayment.state,
-      stripeOutcome:
-        "outcome" in stripePayment
-          ? stripePayment.outcome
-          : null,
-      stripeErrorStage:
+
+      nativeState: stripePayment.state,
+
+      nativeOutcome,
+
+      nativeErrorStage:
         !stripePayment.success
           ? stripePayment.stage
           : null,
-      requiresReview,
+
+      embeddedState: embeddedPayment.state,
+
+      embeddedOutcome,
+
+      embeddedErrorStage:
+        !embeddedPayment.success
+          ? embeddedPayment.stage
+          : null,
     };
+
+    /*
+     * Niet alle processen succesvol bevestigd.
+     */
 
     if (!successful) {
       console.error(
-        "Gowtrain payment cleanup niet volledig bevestigd.",
+        "Gowtrain automatische betalingsverwerking niet volledig bevestigd.",
         diagnosticSummary
       );
 
       return json(
         {
           workerRevision: WORKER_REVISION,
+
           code: "CLEANUP_EXECUTION_NOT_CONFIRMED",
+
           state: "incomplete",
+
           processed,
+
           processedCountComplete: false,
+
           requiresReview,
+
+          summary,
+
           unstarted,
+
           stripePayment,
+
+          embeddedPayment,
+
           error:
-            "De automatische verwerking kon niet volledig worden bevestigd. Controleer de opgeslagen resultaten voordat een actie wordt herhaald.",
+            "De automatische betalingsverwerking kon niet volledig worden bevestigd. Controleer de opgeslagen resultaten.",
         },
         503
       );
     }
 
-    if (requiresReview > 0) {
+    /*
+     * Afwijkende situaties afzonderlijk signaleren.
+     */
+
+    if (
+      requiresReview > 0 ||
+      batchLimitReached ||
+      durationMs >= 60_000
+    ) {
       console.warn(
-        "Gowtrain payment cleanup vereist beoordeling.",
+        "Gowtrain automatische betalingsverwerking vereist aandacht.",
         diagnosticSummary
       );
     } else if (processed > 0) {
       console.info(
-        "Gowtrain payment cleanup uitgevoerd.",
+        "Gowtrain automatische betalingsverwerking uitgevoerd.",
         diagnosticSummary
       );
     }
 
+    const workerState =
+      processed > 0
+        ? "checked"
+        : stripePayment.state === "busy"
+          ? "busy"
+          : "idle";
+
     return json({
       workerRevision: WORKER_REVISION,
 
-      state:
-        processed > 0
-          ? "checked"
-          : stripePayment.state,
+      state: workerState,
 
       processed,
+
       processedCountComplete: true,
+
       requiresReview,
 
+      summary,
+
       unstarted,
+
       stripePayment,
+
+      embeddedPayment,
     });
   } catch {
     console.error(
-      "Gowtrain payment cleanup configuratie niet bevestigd.",
+      "Gowtrain automatische worker niet volledig bevestigd.",
       {
         workerRevision: WORKER_REVISION,
-        stage: "configuration",
+        stage,
+        durationMs: Date.now() - startedAt,
       }
     );
 
     return json(
       {
         workerRevision: WORKER_REVISION,
-        code: "CLEANUP_CONFIGURATION_NOT_CONFIRMED",
-        stage: "configuration",
+
+        code: "CLEANUP_EXECUTION_NOT_CONFIRMED",
+
+        state: "incomplete",
+
+        stage,
+
         error:
-          "De automatische verwerking kon niet worden gestart.",
+          "De automatische verwerking kon niet volledig worden bevestigd.",
       },
       503
     );

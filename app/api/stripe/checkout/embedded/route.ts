@@ -1,56 +1,54 @@
 import { NextResponse } from "next/server";
-import Stripe from "stripe";
-import { hasSingleLessonPaymentAttempt } from "@/lib/single-lesson-payment-guard";
 import { createClient } from "@supabase/supabase-js";
+
+import {
+  getSingleLessonPaymentContext,
+} from "@/lib/single-lesson-payment-guard";
+
+import {
+  createOrResumeSingleEmbeddedCheckout,
+  SingleLessonEmbeddedCheckoutError,
+} from "@/lib/single-lesson-embedded-checkout";
+
 import {
   createOrResumePackageCheckout,
   PackageCheckoutError,
 } from "@/lib/stripe-package-checkout";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 90;
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const MAX_BODY_BYTES = 4096;
+
+type CheckoutRequest = {
+  bookingId: string | null;
+  packageId: string | null;
+};
+
+class InvalidCheckoutRequestError extends Error {
+  constructor() {
+    super("INVALID_CHECKOUT_REQUEST");
+    this.name = "InvalidCheckoutRequestError";
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Configuratie                                                                */
+/* -------------------------------------------------------------------------- */
 
 function getRequiredEnv(name: string): string {
   const value = process.env[name]?.trim();
 
   if (!value) {
-    throw new Error(`${name} ontbreekt.`);
+    throw new Error("CHECKOUT_CONFIGURATION_MISSING");
   }
 
   return value;
 }
-
-function getAppUrl(): string {
-  const url = new URL(getRequiredEnv("NEXT_PUBLIC_APP_URL"));
-
-  const isLocal =
-    url.hostname === "localhost" ||
-    url.hostname === "127.0.0.1";
-
-  if (
-    url.username ||
-    url.password ||
-    (!isLocal && url.protocol !== "https:") ||
-    (
-      isLocal &&
-      url.protocol !== "http:" &&
-      url.protocol !== "https:"
-    )
-  ) {
-    throw new Error("NEXT_PUBLIC_APP_URL is ongeldig.");
-  }
-
-  return url.origin;
-}
-
-function isUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-    value
-  );
-}
-
-const stripe = new Stripe(
-  getRequiredEnv("STRIPE_SECRET_KEY")
-);
 
 const supabaseAdmin = createClient(
   getRequiredEnv("NEXT_PUBLIC_SUPABASE_URL"),
@@ -59,30 +57,14 @@ const supabaseAdmin = createClient(
     auth: {
       autoRefreshToken: false,
       persistSession: false,
+      detectSessionInUrl: false,
     },
   }
 );
 
-type BookingForEmbeddedCheckout = {
-  id: string;
-  trainer_id: string;
-  player_id: string | null;
-  slot_id: string | null;
-  status: string;
-  paid_at: string | null;
-  hold_expires_at: string | null;
-  total_price_cents: number;
-  currency: string;
-
-  availability_slots: {
-    id: string;
-    trainer_id: string;
-    status: string;
-    starts_at: string;
-    sport: string;
-    package_id: string | null;
-  } | null;
-};
+/* -------------------------------------------------------------------------- */
+/* Algemene helpers                                                            */
+/* -------------------------------------------------------------------------- */
 
 function jsonResponse(
   body: Record<string, unknown>,
@@ -92,35 +74,529 @@ function jsonResponse(
     status,
     headers: {
       "Cache-Control": "no-store",
+      Vary: "Authorization, Origin",
     },
   });
 }
 
+function isObject(
+  value: unknown
+): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value)
+  );
+}
+
+function isUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    UUID_PATTERN.test(value)
+  );
+}
+
+function normalizeOptionalId(
+  value: unknown
+): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  if (typeof value !== "string") {
+    throw new InvalidCheckoutRequestError();
+  }
+
+  const normalized = value.trim().toLowerCase();
+
+  if (!normalized) {
+    return null;
+  }
+
+  if (!isUuid(normalized)) {
+    throw new InvalidCheckoutRequestError();
+  }
+
+  return normalized;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Requestbody controleren                                                     */
+/* -------------------------------------------------------------------------- */
+
+async function readCheckoutRequest(
+  request: Request
+): Promise<CheckoutRequest> {
+  const contentType = request.headers
+    .get("content-type")
+    ?.split(";")[0]
+    .trim()
+    .toLowerCase();
+
+  if (
+    contentType !== "application/json" ||
+    !request.body
+  ) {
+    throw new InvalidCheckoutRequestError();
+  }
+
+  const reader = request.body.getReader();
+
+  const decoder = new TextDecoder(
+    "utf-8",
+    { fatal: true }
+  );
+
+  let bytes = 0;
+  let text = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      bytes += value.byteLength;
+
+      if (bytes > MAX_BODY_BYTES) {
+        await reader.cancel();
+        throw new InvalidCheckoutRequestError();
+      }
+
+      text += decoder.decode(value, { stream: true });
+    }
+
+    text += decoder.decode();
+  } catch {
+    throw new InvalidCheckoutRequestError();
+  } finally {
+    reader.releaseLock();
+  }
+
+  let body: unknown;
+
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new InvalidCheckoutRequestError();
+  }
+
+  if (!isObject(body)) {
+    throw new InvalidCheckoutRequestError();
+  }
+
+  const permittedFields = new Set([
+    "bookingId",
+    "packageId",
+  ]);
+
+  if (
+    Object.keys(body).some(
+      (key) => !permittedFields.has(key)
+    )
+  ) {
+    throw new InvalidCheckoutRequestError();
+  }
+
+  const bookingId = normalizeOptionalId(
+    body.bookingId
+  );
+
+  const packageId = normalizeOptionalId(
+    body.packageId
+  );
+
+  /*
+   * Exact één betaaldoel per aanvraag.
+   */
+
+  if (
+    (bookingId === null && packageId === null) ||
+    (bookingId !== null && packageId !== null)
+  ) {
+    throw new InvalidCheckoutRequestError();
+  }
+
+  return {
+    bookingId,
+    packageId,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Bestaande pakketbetalingen                                                  */
+/* -------------------------------------------------------------------------- */
+
+async function handlePackageCheckout(
+  packageId: string,
+  playerId: string,
+  playerEmail: string
+): Promise<NextResponse> {
+  /*
+   * De bestaande pakkethelper blijft verantwoordelijk
+   * voor reservering, prijs, hervatting en sessiekoppeling.
+   *
+   * LIVE-029 en GT-011 worden afzonderlijk geïmplementeerd.
+   */
+
+  const checkout = await createOrResumePackageCheckout({
+    packageId,
+    playerId,
+    playerEmail,
+    mode: "embedded",
+  });
+
+  if (
+    typeof checkout.clientSecret !== "string" ||
+    !checkout.clientSecret.trim()
+  ) {
+    throw new Error(
+      "PACKAGE_EMBEDDED_CLIENT_SECRET_MISSING"
+    );
+  }
+
+  return jsonResponse({
+    state: "ready",
+    isPackage: true,
+    clientSecret: checkout.clientSecret,
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Losse en terugkerende trainingen                                            */
+/* -------------------------------------------------------------------------- */
+
+async function handleSingleLessonCheckout(
+  bookingId: string,
+  playerId: string,
+  playerEmail: string
+): Promise<NextResponse> {
+  /*
+   * Eerst eigenaarschap bevestigen.
+   *
+   * Een bookingId uit de aanvraag verleent op zichzelf
+   * geen toegang tot een reservering.
+   */
+
+  const { data: booking, error: bookingError } =
+    await supabaseAdmin
+      .from("bookings")
+      .select(`
+        id,
+        player_id,
+        status,
+        paid_at,
+        package_purchase_id,
+        slot_id,
+        availability_slots (
+          id,
+          package_id
+        )
+      `)
+      .eq("id", bookingId)
+      .eq("player_id", playerId)
+      .maybeSingle();
+
+  if (bookingError) {
+    throw new Error(
+      "SINGLE_CHECKOUT_BOOKING_LOOKUP_FAILED"
+    );
+  }
+
+  if (
+    !booking ||
+    booking.id !== bookingId ||
+    booking.player_id !== playerId
+  ) {
+    return jsonResponse(
+      {
+        code: "SINGLE_CHECKOUT_BOOKING_NOT_FOUND",
+        error:
+          "Deze reservering kon niet worden gevonden.",
+      },
+      404
+    );
+  }
+
+  /*
+   * Pakkettrainingen mogen nooit als afzonderlijke
+   * losse training worden afgerekend.
+   */
+
+  const slot: unknown = booking.availability_slots;
+
+  if (
+    booking.package_purchase_id !== null ||
+    !isObject(slot) ||
+    !isUuid(booking.slot_id) ||
+    slot.id !== booking.slot_id ||
+    slot.package_id !== null
+  ) {
+    return jsonResponse(
+      {
+        code: "SINGLE_CHECKOUT_SLOT_INVALID",
+        error:
+          "Dit trainingsmoment kan niet afzonderlijk worden afgerekend. Controleer je boekingen.",
+      },
+      409
+    );
+  }
+
+  /*
+   * Betaalroute centraal identificeren.
+   */
+
+  const context = await getSingleLessonPaymentContext(
+    supabaseAdmin,
+    bookingId
+  );
+
+  /*
+   * Oude reserveringen zonder nieuwe betaalregistratie.
+   *
+   * Geen nieuwe Stripe-sessie starten.
+   * De oorspronkelijke betaalstatus moet via de daarvoor
+   * bestemde herstelprocedure worden gecontroleerd.
+   */
+
+  if (!context.registered) {
+    if (
+      booking.paid_at &&
+      (
+        booking.status === "confirmed" ||
+        booking.status === "completed"
+      )
+    ) {
+      return jsonResponse({
+        state: "confirmed",
+        isPackage: false,
+        bookingId,
+        message:
+          "Deze training is al betaald en bevestigd.",
+      });
+    }
+
+    if (
+      booking.status !== "payment_pending" ||
+      booking.paid_at !== null
+    ) {
+      return jsonResponse({
+        state: "changed",
+        isPackage: false,
+        bookingId,
+        message:
+          "De status van deze boeking is gewijzigd. Bekijk Mijn boekingen voor de actuele situatie.",
+      });
+    }
+
+    return jsonResponse(
+      {
+        state: "needs_review",
+        isPackage: false,
+        bookingId,
+        code: "LEGACY_CHECKOUT_REQUIRES_REVIEW",
+        message:
+          "Deze eerdere reservering moet eerst worden gecontroleerd. Start geen nieuwe betaling.",
+        error:
+          "Deze eerdere reservering moet eerst worden gecontroleerd. Start geen nieuwe betaling.",
+      },
+      409
+    );
+  }
+
+  /*
+   * Betaalkanalen niet onderling verwisselen.
+   */
+
+  if (context.channel === "paymentsheet") {
+    return jsonResponse(
+      {
+        code: "NATIVE_PAYMENT_REQUIRED",
+        state: "changed",
+        isPackage: false,
+        bookingId,
+        error:
+          "Deze reservering is via de Gowtrain-app gemaakt. Open de app om je betaling te controleren of te hervatten.",
+      },
+      409
+    );
+  }
+
+  if (context.channel === "hosted") {
+    return jsonResponse(
+      {
+        code: "HOSTED_PAYMENT_REQUIRED",
+        state: "changed",
+        isPackage: false,
+        bookingId,
+        error:
+          "Deze reservering gebruikt een andere betaalpagina. Controleer je boekingen voordat je verdergaat.",
+      },
+      409
+    );
+  }
+
+  if (context.channel !== "embedded") {
+    return jsonResponse(
+      {
+        code: "PAYMENT_FLOW_MISMATCH",
+        state: "needs_review",
+        isPackage: false,
+        bookingId,
+        error:
+          "De betaalroute kon niet worden vastgesteld. Start geen nieuwe betaling.",
+      },
+      409
+    );
+  }
+
+  /*
+   * De gezamenlijke backendhelper verzorgt:
+   *
+   * - controle speler en reservering;
+   * - controle prijs en deelnemers;
+   * - Stripe-betaalvoorbereiding;
+   * - gecontroleerde sessieaanmaak;
+   * - definitieve sessiekoppeling;
+   * - hervatten van bestaande betalingen;
+   * - beoordeling van de actuele betaalstatus.
+   */
+
+  const checkout =
+    await createOrResumeSingleEmbeddedCheckout({
+      bookingId,
+      playerId,
+      playerEmail,
+    });
+
+  if (checkout.bookingId !== bookingId) {
+    throw new Error(
+      "SINGLE_CHECKOUT_RESULT_CONTEXT_MISMATCH"
+    );
+  }
+
+  /*
+   * Alleen een gecontroleerde, actuele en betaalbare
+   * sessie krijgt een client secret terug.
+   */
+
+  switch (checkout.state) {
+    case "ready": {
+      return jsonResponse({
+        state: "ready",
+        isPackage: false,
+        bookingId: checkout.bookingId,
+        clientSecret: checkout.clientSecret,
+        amountCents: checkout.amountCents,
+        currency: checkout.currency,
+        reservationExpiresAt:
+          checkout.reservationExpiresAt,
+      });
+    }
+
+    case "confirmed": {
+      return jsonResponse({
+        state: "confirmed",
+        isPackage: false,
+        bookingId: checkout.bookingId,
+        message: checkout.message,
+      });
+    }
+
+    case "pending": {
+      return jsonResponse(
+        {
+          state: "pending",
+          isPackage: false,
+          bookingId: checkout.bookingId,
+          message: checkout.message,
+        },
+        202
+      );
+    }
+
+    case "expired": {
+      return jsonResponse(
+        {
+          state: "expired",
+          isPackage: false,
+          bookingId: checkout.bookingId,
+          code: "RESERVATION_EXPIRED",
+          message: checkout.message,
+          error: checkout.message,
+        },
+        409
+      );
+    }
+
+    case "needs_review": {
+      return jsonResponse(
+        {
+          state: "needs_review",
+          isPackage: false,
+          bookingId: checkout.bookingId,
+          code: "PAYMENT_REQUIRES_REVIEW",
+          message: checkout.message,
+          error: checkout.message,
+        },
+        409
+      );
+    }
+
+    case "changed": {
+      return jsonResponse(
+        {
+          state: "changed",
+          isPackage: false,
+          bookingId: checkout.bookingId,
+          code: "BOOKING_STATUS_CHANGED",
+          message: checkout.message,
+          error: checkout.message,
+        },
+        409
+      );
+    }
+
+    default: {
+      throw new Error(
+        "SINGLE_CHECKOUT_UNKNOWN_RESULT"
+      );
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Centrale API-route                                                          */
+/* -------------------------------------------------------------------------- */
+
 export async function POST(
   request: Request
 ): Promise<NextResponse> {
+  let stage = "request";
+
   try {
     /*
-     * 1. Controleer de ingelogde gebruiker.
+     * 1. Supabase-sessie controleren.
      */
-    const authorization =
-      request.headers.get("authorization");
 
-    if (!authorization?.startsWith("Bearer ")) {
-      return jsonResponse(
-        { error: "Je bent niet ingelogd." },
-        401
-      );
-    }
-
-    const accessToken = authorization.slice(7).trim();
+    const accessToken = request.headers
+      .get("authorization")
+      ?.match(/^Bearer\s+(\S+)$/i)?.[1];
 
     if (!accessToken) {
       return jsonResponse(
-        { error: "Je bent niet ingelogd." },
+        {
+          code: "CHECKOUT_AUTH_REQUIRED",
+          error:
+            "Log in om je betaling te openen.",
+        },
         401
       );
     }
+
+    stage = "authentication";
 
     const {
       data: { user },
@@ -129,365 +605,173 @@ export async function POST(
 
     if (authError || !user) {
       return jsonResponse(
-        { error: "Je sessie is verlopen. Log opnieuw in." },
+        {
+          code: "CHECKOUT_SESSION_EXPIRED",
+          error:
+            "Je sessie is verlopen. Log opnieuw in.",
+        },
         401
       );
     }
 
-    if (!user.email || !user.email_confirmed_at) {
+    const playerEmail = user.email?.trim();
+
+    if (!playerEmail || !user.email_confirmed_at) {
       return jsonResponse(
-        { error: "Bevestig eerst je e-mailadres." },
+        {
+          code: "EMAIL_CONFIRMATION_REQUIRED",
+          error:
+            "Bevestig eerst je e-mailadres.",
+        },
         403
       );
     }
 
     /*
-     * 2. Controleer de requestbody.
+     * 2. Invoer valideren.
      */
-    let rawBody: unknown;
 
-    try {
-      rawBody = await request.json();
-    } catch {
-      return jsonResponse(
-        { error: "De aanvraag bevat geen geldige JSON." },
-        400
-      );
-    }
+    stage = "input_validation";
 
-    if (
-      !rawBody ||
-      typeof rawBody !== "object" ||
-      Array.isArray(rawBody)
-    ) {
-      return jsonResponse(
-        { error: "Ongeldige aanvraag." },
-        400
-      );
-    }
-
-    const body = rawBody as Record<string, unknown>;
-
-    if (
-      (
-        body.bookingId != null &&
-        typeof body.bookingId !== "string"
-      ) ||
-      (
-        body.packageId != null &&
-        typeof body.packageId !== "string"
-      )
-    ) {
-      return jsonResponse(
-        { error: "Boeking-ID en pakket-ID moeten tekstwaarden zijn." },
-        400
-      );
-    }
-
-    const bookingId =
-      typeof body.bookingId === "string"
-        ? body.bookingId.trim().toLowerCase()
-        : "";
-
-    const packageId =
-      typeof body.packageId === "string"
-        ? body.packageId.trim().toLowerCase()
-        : "";
-
-    if (bookingId && packageId) {
-      return jsonResponse(
-        {
-          error:
-            "Geef een bookingId óf een packageId op, niet beide.",
-        },
-        400
-      );
-    }
-
-    if (!bookingId && !packageId) {
-      return jsonResponse(
-        { error: "Geen boeking of pakket opgegeven." },
-        400
-      );
-    }
+    const { bookingId, packageId } =
+      await readCheckoutRequest(request);
 
     /*
-     * 3. LESPAKKET
-     *
-     * De gedeelde helper:
-     * - reserveert het pakket;
-     * - controleert de vastgelegde prijs;
-     * - hergebruikt de bestaande betaalpoging;
-     * - bewaart de Stripe Session-koppeling;
-     * - gebruikt geen directe trainertransfer.
+     * 3. Speleraccount controleren.
      */
-    if (packageId) {
-      if (!isUuid(packageId)) {
-        return jsonResponse(
-          { error: "Een geldig lespakket-ID is verplicht." },
-          400
-        );
-      }
 
-      const checkout = await createOrResumePackageCheckout({
-        packageId,
-        playerId: user.id,
-        playerEmail: user.email,
-        mode: "embedded",
-      });
+    stage = "player_profile";
 
-      if (!checkout.clientSecret) {
-        throw new Error(
-          "De embedded Checkout-client secret ontbreekt."
-        );
-      }
+    const { data: profile, error: profileError } =
+      await supabaseAdmin
+        .from("profiles")
+        .select("role")
+        .eq("id", user.id)
+        .maybeSingle();
 
-      return jsonResponse({
-        clientSecret: checkout.clientSecret,
-      });
-    }
-
-    /*
-     * 4. LOSSE LES
-     *
-     * Deze route gebruikt voorlopig de bestaande losse-lesflow.
-     * De migratie daarvan naar checkout_attempts volgt apart.
-     */
-    if (!isUuid(bookingId)) {
-      return jsonResponse(
-        { error: "Een geldig boekings-ID is verplicht." },
-        400
-      );
-    }
-
-    const {
-      data: bookingData,
-      error: bookingError,
-    } = await supabaseAdmin
-      .from("bookings")
-      .select(
-        `
-          id,
-          trainer_id,
-          player_id,
-          slot_id,
-          status,
-          paid_at,
-          hold_expires_at,
-          total_price_cents,
-          currency,
-
-          availability_slots (
-            id,
-            trainer_id,
-            status,
-            starts_at,
-            sport,
-            package_id
-          )
-        `
-      )
-      .eq("id", bookingId)
-      .maybeSingle();
-
-    if (bookingError) {
-      console.error("Boeking ophalen voor embedded Checkout mislukt:", {
-        code: bookingError.code,
-        message: bookingError.message,
-      });
-
-      return jsonResponse(
-        {
-          error:
-            "De boeking kon tijdelijk niet worden opgehaald. Probeer het later opnieuw.",
-        },
-        503
-      );
-    }
-
-    if (!bookingData) {
-      return jsonResponse(
-        { error: "Boeking niet gevonden." },
-        404
-      );
-    }
-
-    const booking =
-      bookingData as unknown as BookingForEmbeddedCheckout;
-
-    if (booking.player_id !== user.id) {
-      return jsonResponse(
-        { error: "Je hebt geen toegang tot deze boeking." },
-        403
-      );
-    }
-
-    /*
-     * Alleen de oude losse-lesflow afschermen.
-     * De pakkettak hierboven blijft ongewijzigd.
-     */
-    if (
-      await hasSingleLessonPaymentAttempt(
-        supabaseAdmin,
-        booking.id
-      )
-    ) {
-      return jsonResponse(
-        {
-          code: "PAYMENT_FLOW_MISMATCH",
-          error:
-            "Deze reservering gebruikt een andere betaalflow. Ga terug naar de app en controleer daar je boeking. Start geen nieuwe betaling via deze ingang.",
-        },
-        409
-      );
-    }
-
-    if (
-      booking.status !== "payment_pending" ||
-      booking.paid_at !== null
-    ) {
-      return jsonResponse(
-        {
-          error:
-            "Deze boeking wacht niet meer op betaling. Controleer je boekingen.",
-        },
-        409
-      );
-    }
-
-    const slot = booking.availability_slots;
-
-    if (
-      !slot ||
-      !booking.slot_id ||
-      slot.id !== booking.slot_id ||
-      slot.trainer_id !== booking.trainer_id
-    ) {
-      return jsonResponse(
-        { error: "De tijdslotgegevens van deze boeking zijn ongeldig." },
-        409
-      );
-    }
-
-    if (slot.package_id !== null) {
-      return jsonResponse(
-        {
-          error:
-            "Deze les hoort bij een pakket en kan niet afzonderlijk worden afgerekend.",
-        },
-        409
-      );
-    }
-
-    const holdExpiresAt = Date.parse(
-      booking.hold_expires_at ?? ""
-    );
-
-    const startsAt = Date.parse(slot.starts_at);
-
-    if (
-      !Number.isFinite(holdExpiresAt) ||
-      holdExpiresAt <= Date.now() ||
-      slot.status !== "held" ||
-      !Number.isFinite(startsAt) ||
-      startsAt <= Date.now()
-    ) {
-      return jsonResponse(
-        {
-          error:
-            "Deze reservering kan niet meer worden hervat. Heb je al betaald? Controleer je boekingen en start geen nieuwe betaling.",
-        },
-        409
-      );
-    }
-
-    if (
-      !Number.isSafeInteger(booking.total_price_cents) ||
-      booking.total_price_cents <= 0 ||
-      booking.currency.toLowerCase() !== "eur"
-    ) {
-      return jsonResponse(
-        { error: "Het boekingsbedrag of de valuta is ongeldig." },
-        409
-      );
-    }
-
-    const appUrl = getAppUrl();
-
-    const metadata: Record<string, string> = {
-      player_id: user.id,
-      gowtrain_booking_id: booking.id,
-      gowtrain_trainer_id: booking.trainer_id,
-      trainer_id: booking.trainer_id,
-      slot_id: booking.slot_id,
-      booking_type: "single_slot",
-      gowtrain_funds_flow: "separate_transfers_v1",
-    };
-
-    const sessionParams: Stripe.Checkout.SessionCreateParams = {
-      ui_mode: "embedded_page",
-      mode: "payment",
-      payment_method_types: ["card", "ideal"],
-      customer_email: user.email,
-
-      line_items: [
-        {
-          price_data: {
-            currency: booking.currency.toLowerCase(),
-            unit_amount: booking.total_price_cents,
-            product_data: {
-              name: `Gowtrain ${slot.sport.toUpperCase()}training`,
-              description: "Training inclusief baanhuur via Gowtrain",
-            },
-          },
-          quantity: 1,
-        },
-      ],
-
-      metadata,
-
-      // Platformbetaling; de trainertransfer gebeurt later.
-      payment_intent_data: {
-        metadata,
-      },
-
-      return_url:
-        `${appUrl}/boeken/succes` +
-        "?session_id={CHECKOUT_SESSION_ID}",
-    };
-
-    const session = await stripe.checkout.sessions.create(
-      sessionParams
-    );
-
-    if (!session.client_secret) {
+    if (profileError) {
       throw new Error(
-        "Stripe heeft geen embedded Checkout-client secret teruggegeven."
+        "CHECKOUT_PROFILE_LOOKUP_FAILED"
       );
     }
 
-    return jsonResponse({
-      clientSecret: session.client_secret,
-    });
-  } catch (error: unknown) {
-    if (error instanceof PackageCheckoutError) {
+    if (profile?.role !== "player") {
       return jsonResponse(
-        { error: error.message },
+        {
+          code: "PLAYER_ACCOUNT_REQUIRED",
+          error:
+            "Log in met een speleraccount om een training te betalen.",
+        },
+        403
+      );
+    }
+
+    /*
+     * 4. Lespakket.
+     */
+
+    if (packageId) {
+      stage = "package_checkout";
+
+      return await handlePackageCheckout(
+        packageId,
+        user.id,
+        playerEmail
+      );
+    }
+
+    /*
+     * 5. Losse of terugkerende training.
+     */
+
+    if (bookingId) {
+      stage = "single_lesson_checkout";
+
+      return await handleSingleLessonCheckout(
+        bookingId,
+        user.id,
+        playerEmail
+      );
+    }
+
+    throw new InvalidCheckoutRequestError();
+  } catch (error: unknown) {
+    /*
+     * Ongeldige aanvraag.
+     */
+
+    if (error instanceof InvalidCheckoutRequestError) {
+      return jsonResponse(
+        {
+          code: "INVALID_CHECKOUT_REQUEST",
+          error:
+            "Geef één geldige boeking of één geldig lespakket op.",
+        },
+        400
+      );
+    }
+
+    /*
+     * Gecontroleerde foutmeldingen losse trainingen.
+     */
+
+    if (
+      error instanceof SingleLessonEmbeddedCheckoutError
+    ) {
+      const state =
+        error.code === "RESERVATION_EXPIRED"
+          ? "expired"
+          : error.code === "PAYMENT_BUSY"
+            ? "pending"
+            : "needs_review";
+
+      return jsonResponse(
+        {
+          code: error.code,
+          state,
+          isPackage: false,
+          message: error.message,
+          error: error.message,
+        },
         error.status
       );
     }
 
-    console.error("Embedded Checkout mislukt:", {
-      message:
-        error instanceof Error
-          ? error.message
-          : "Onbekende fout.",
-    });
+    /*
+     * Bestaande gecontroleerde pakketmeldingen.
+     */
+
+    if (error instanceof PackageCheckoutError) {
+      return jsonResponse(
+        {
+          code: "PACKAGE_CHECKOUT_ERROR",
+          isPackage: true,
+          message: error.message,
+          error: error.message,
+        },
+        error.status
+      );
+    }
+
+    /*
+     * Geen Stripe-objecten, klantgegevens, tokens,
+     * client secrets of ruwe databasefouten loggen.
+     */
+
+    console.error(
+      "Gowtrain Embedded Checkout niet bevestigd.",
+      {
+        stage,
+        code: "EMBEDDED_CHECKOUT_NOT_CONFIRMED",
+      }
+    );
 
     return jsonResponse(
       {
+        code: "EMBEDDED_CHECKOUT_NOT_CONFIRMED",
+        state: "needs_review",
         error:
-          "De betaalpagina kon niet worden geopend. Probeer het later opnieuw. Heb je al betaald? Controleer eerst je boekingen.",
+          "De betaalpagina kon niet betrouwbaar worden geopend. Controleer je boekingen en start geen nieuwe betaling als je mogelijk al hebt betaald.",
       },
       503
     );
