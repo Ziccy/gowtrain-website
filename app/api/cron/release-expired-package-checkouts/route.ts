@@ -1,64 +1,181 @@
+import { timingSafeEqual } from "node:crypto";
+
 import { NextRequest, NextResponse } from "next/server";
+
 import Stripe from "stripe";
-import { confirmPaidPackageSessionById } from "@/lib/confirm-paid-package-session";
+
 import { createClient } from "@supabase/supabase-js";
+
+import {
+  confirmPaidPackageSessionById,
+} from "@/lib/confirm-paid-package-session";
+
+import {
+  processNativePackageCleanup,
+  type NativePackageCleanupResult,
+} from "@/lib/process-native-package-cleanup";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 90;
+
+/* -------------------------------------------------------------------------- */
+/* Configuratie                                                                */
+/* -------------------------------------------------------------------------- */
+
+const WORKER_REVISION =
+  "package-payment-cleanup-v2";
+
+const WEBSITE_BATCH_LIMIT = 5;
+
+const UNSTARTED_BATCH_LIMIT = 20;
+
+const WEBSITE_RECHECK_MS =
+  10 * 60 * 1000;
+
+const SESSION_PATTERN =
+  /^cs_test_[A-Za-z0-9]+$/;
+
+const INTENT_PATTERN =
+  /^pi_[A-Za-z0-9]+$/;
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/* -------------------------------------------------------------------------- */
+/* Types                                                                       */
+/* -------------------------------------------------------------------------- */
+
+type PackageAttempt = {
+  id: string;
+  package_id: string;
+  booking_id: string | null;
+  player_id: string;
+  trainer_id: string;
+
+  checkout_mode: "hosted" | "embedded";
+  status: string;
+
+  amount_cents: number;
+  currency: string;
+
+  stripe_livemode: boolean;
+  funds_flow: string;
+
+  stripe_checkout_session_id: string;
+  stripe_payment_intent_id: string | null;
+
+  paid_at: string | null;
+  closed_at: string | null;
+
+  reservation_expires_at: string;
+};
+
+type CleanupResult = {
+  outcome:
+    | "released"
+    | "confirmed"
+    | "pending"
+    | "skipped"
+    | "requires_review"
+    | "error";
+
+  reason: string;
+};
+
+type WebsiteCleanupSummary = {
+  success: boolean;
+  checked: number;
+  confirmed: number;
+  released: number;
+  pending: number;
+  skipped: number;
+  requiresReview: number;
+  errors: number;
+  batchLimitReached: boolean;
+};
+
+type UnstartedCleanupResult = {
+  success: boolean;
+  closed: number | null;
+};
+
+/* -------------------------------------------------------------------------- */
+/* Algemene helpers                                                            */
+/* -------------------------------------------------------------------------- */
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
 
   if (!value) {
-    throw new Error(`${name} ontbreekt.`);
+    throw new Error(
+      "PACKAGE_CLEANUP_CONFIGURATION_MISSING"
+    );
   }
 
   return value;
 }
 
-const stripeKey = requiredEnv("STRIPE_SECRET_KEY");
-const cronSecret = requiredEnv("CRON_SECRET");
+function isUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    UUID_PATTERN.test(value)
+  );
+}
 
-const stripe = new Stripe(stripeKey, {
-  timeout: 10_000,
-  maxNetworkRetries: 0,
-});
+function validTime(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    Number.isFinite(Date.parse(value))
+  );
+}
 
-const supabaseAdmin = createClient(
-  requiredEnv("NEXT_PUBLIC_SUPABASE_URL"),
-  requiredEnv("SUPABASE_SERVICE_ROLE_KEY"),
-  {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
+function json(
+  body: Record<string, unknown>,
+  status = 200
+): NextResponse {
+  return NextResponse.json(body, {
+    status,
+
+    headers: {
+      "Cache-Control": "no-store",
+
+      "X-Gowtrain-Worker-Revision":
+        WORKER_REVISION,
     },
+  });
+}
+
+function isAuthorized(
+  request: NextRequest,
+  secret: string
+): boolean {
+  const authorization =
+    request.headers.get("authorization");
+
+  if (!authorization) {
+    return false;
   }
-);
 
-type PackageAttempt = {
-  id: string;
-  package_id: string;
-  player_id: string;
-  trainer_id: string;
-  checkout_mode: string;
-  status: string;
-  amount_cents: number;
-  currency: string;
-  stripe_livemode: boolean;
-  funds_flow: string;
-  stripe_checkout_session_id: string;
-  stripe_payment_intent_id: string | null;
-  paid_at: string | null;
-  reservation_expires_at: string;
-};
+  const supplied = Buffer.from(
+    authorization,
+    "utf8"
+  );
 
-type CleanupResult = {
-  attemptId: string;
-  outcome: "released" | "confirmed" | "skipped" | "error";
-  reason: string;
-};
+  const expected = Buffer.from(
+    `Bearer ${secret}`,
+    "utf8"
+  );
 
-function getStripeLivemode(): boolean {
+  return (
+    supplied.length === expected.length &&
+    timingSafeEqual(supplied, expected)
+  );
+}
+
+function getStripeLivemode(
+  stripeKey: string
+): boolean {
   if (
     stripeKey.startsWith("sk_test_") ||
     stripeKey.startsWith("rk_test_")
@@ -73,546 +190,1222 @@ function getStripeLivemode(): boolean {
     return true;
   }
 
-  throw new Error("Onbekend Stripe-keyformaat.");
+  throw new Error(
+    "PACKAGE_CLEANUP_STRIPE_CONFIGURATION_INVALID"
+  );
 }
 
-function json(
-  body: Record<string, unknown>,
-  status = 200
-): NextResponse {
-  return NextResponse.json(body, {
-    status,
-    headers: {
-      "Cache-Control": "no-store",
-    },
-  });
+function createAdmin() {
+  return createClient(
+    requiredEnv("NEXT_PUBLIC_SUPABASE_URL"),
+
+    requiredEnv("SUPABASE_SERVICE_ROLE_KEY"),
+
+    {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+        detectSessionInUrl: false,
+      },
+    }
+  );
 }
 
-/*
- * Controleer een bestaande Stripe Checkout Session.
- *
- * Deze functie geeft alleen vrij wanneer Stripe bevestigt:
- * - Session is expired;
- * - payment_status is unpaid;
- * - er is geen Payment Intent.
- */
+type AdminClient = ReturnType<typeof createAdmin>;
+
+function result(
+  outcome: CleanupResult["outcome"],
+  reason: string
+): CleanupResult {
+  return {
+    outcome,
+    reason,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 1. Ongebruikte pakketreserveringen                                          */
+/* -------------------------------------------------------------------------- */
+
+async function processUnstartedPackages(
+  admin: AdminClient
+): Promise<UnstartedCleanupResult> {
+  try {
+    /*
+     * De bestaande databasefunctie behandelt ongebruikte
+     * pakketreserveringen zonder eerdere Stripe-voorbereiding.
+     *
+     * Dit betreft Hosted, Embedded en PaymentSheet.
+     */
+
+    const { data, error } = await admin.rpc(
+      "close_unstarted_package_checkouts",
+      {
+        p_stripe_livemode: false,
+
+        p_limit: UNSTARTED_BATCH_LIMIT,
+      }
+    );
+
+    if (
+      error ||
+      typeof data !== "number" ||
+      !Number.isSafeInteger(data) ||
+      data < 0 ||
+      data > UNSTARTED_BATCH_LIMIT
+    ) {
+      throw new Error(
+        "PACKAGE_UNSTARTED_CLEANUP_NOT_CONFIRMED"
+      );
+    }
+
+    return {
+      success: true,
+      closed: data,
+    };
+  } catch {
+    console.error(
+      "Gowtrain ongebruikte pakketreserveringen niet volledig verwerkt.",
+      {
+        revision: WORKER_REVISION,
+
+        code:
+          "PACKAGE_UNSTARTED_CLEANUP_NOT_CONFIRMED",
+      }
+    );
+
+    return {
+      success: false,
+      closed: null,
+    };
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 2. Websitebetalingen controleren                                            */
+/* -------------------------------------------------------------------------- */
+
+function validateWebsiteAttempt(
+  attempt: PackageAttempt
+): boolean {
+  return (
+    isUuid(attempt.id) &&
+    isUuid(attempt.package_id) &&
+    isUuid(attempt.player_id) &&
+    isUuid(attempt.trainer_id) &&
+    attempt.booking_id === null &&
+    (
+      attempt.checkout_mode === "hosted" ||
+      attempt.checkout_mode === "embedded"
+    ) &&
+    (
+      attempt.status === "open" ||
+      attempt.status === "payment_processing"
+    ) &&
+    attempt.stripe_livemode === false &&
+    attempt.funds_flow ===
+      "separate_transfers_v1" &&
+    attempt.currency === "eur" &&
+    Number.isSafeInteger(attempt.amount_cents) &&
+    attempt.amount_cents > 0 &&
+    typeof attempt.stripe_checkout_session_id ===
+      "string" &&
+    SESSION_PATTERN.test(
+      attempt.stripe_checkout_session_id
+    ) &&
+    attempt.stripe_checkout_session_id.length <=
+      255 &&
+    (
+      attempt.stripe_payment_intent_id === null ||
+      INTENT_PATTERN.test(
+        attempt.stripe_payment_intent_id
+      )
+    ) &&
+    attempt.paid_at === null &&
+    attempt.closed_at === null &&
+    validTime(attempt.reservation_expires_at)
+  );
+}
+
+function matchesWebsiteSession(
+  session: Stripe.Checkout.Session,
+  attempt: PackageAttempt
+): boolean {
+  const uiMode = String(session.ui_mode);
+
+  /*
+   * De huidige Checkout-implementatie gebruikt:
+   *
+   * - embedded_page
+   * - hosted_page
+   *
+   * De oudere Hosted-benaming blijft herkenbaar
+   * voor bestaande Stripe-sessies.
+   */
+
+  const uiModeMatches =
+    attempt.checkout_mode === "embedded"
+      ? uiMode === "embedded_page"
+      : uiMode === "hosted_page" ||
+        uiMode === "hosted";
+
+  return (
+    uiModeMatches &&
+    session.id ===
+      attempt.stripe_checkout_session_id &&
+    session.object === "checkout.session" &&
+    session.mode === "payment" &&
+    session.livemode === false &&
+    session.client_reference_id === attempt.id &&
+    session.metadata
+      ?.gowtrain_checkout_attempt_id === attempt.id &&
+    session.metadata?.package_id ===
+      attempt.package_id &&
+    session.metadata?.player_id ===
+      attempt.player_id &&
+    session.metadata?.trainer_id ===
+      attempt.trainer_id &&
+    session.metadata?.booking_type === "package" &&
+    session.metadata?.gowtrain_funds_flow ===
+      "separate_transfers_v1" &&
+    session.amount_total === attempt.amount_cents &&
+    session.currency === attempt.currency
+  );
+}
+
+function getPaymentIntentId(
+  session: Stripe.Checkout.Session
+): string | null {
+  if (session.payment_intent === null) {
+    return null;
+  }
+
+  const id =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : session.payment_intent?.id;
+
+  if (
+    typeof id !== "string" ||
+    !INTENT_PATTERN.test(id)
+  ) {
+    throw new Error(
+      "PACKAGE_CLEANUP_INTENT_REFERENCE_INVALID"
+    );
+  }
+
+  return id;
+}
+
+function matchesPaymentIntent(
+  intent: Stripe.PaymentIntent,
+  intentId: string,
+  attempt: PackageAttempt
+): boolean {
+  return (
+    intent.id === intentId &&
+    intent.object === "payment_intent" &&
+    intent.livemode === false &&
+    intent.amount === attempt.amount_cents &&
+    intent.currency === attempt.currency &&
+    intent.metadata.gowtrain_checkout_attempt_id ===
+      attempt.id &&
+    intent.metadata.package_id ===
+      attempt.package_id &&
+    intent.metadata.player_id ===
+      attempt.player_id &&
+    intent.metadata.trainer_id ===
+      attempt.trainer_id &&
+    intent.metadata.booking_type === "package" &&
+    intent.metadata.gowtrain_funds_flow ===
+      "separate_transfers_v1" &&
+    intent.transfer_data == null &&
+    intent.application_fee_amount == null &&
+    intent.on_behalf_of == null &&
+    (
+      attempt.stripe_payment_intent_id === null ||
+      attempt.stripe_payment_intent_id === intent.id
+    )
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Succesvolle websitebetaling herstellen                                      */
+/* -------------------------------------------------------------------------- */
+
+async function confirmWebsitePayment(
+  session: Stripe.Checkout.Session,
+  attempt: PackageAttempt
+): Promise<CleanupResult> {
+  const purchaseId =
+    await confirmPaidPackageSessionById(
+      session.id,
+      attempt.id
+    );
+
+  if (!isUuid(purchaseId)) {
+    throw new Error(
+      "PACKAGE_CLEANUP_PURCHASE_NOT_CONFIRMED"
+    );
+  }
+
+  return result(
+    "confirmed",
+    "PACKAGE_PAYMENT_CONFIRMED"
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Bestaande websitebetaling inspecteren                                       */
+/* -------------------------------------------------------------------------- */
+
 async function inspectAndRelease(
+  admin: AdminClient,
+  stripe: Stripe,
   attempt: PackageAttempt
 ): Promise<CleanupResult> {
   try {
-    const session = await stripe.checkout.sessions.retrieve(
-      attempt.stripe_checkout_session_id
-    );
+    if (!validateWebsiteAttempt(attempt)) {
+      return result(
+        "requires_review",
+        "PACKAGE_ATTEMPT_CONTEXT_INVALID"
+      );
+    }
 
-    const expectedUiMode =
-      attempt.checkout_mode === "embedded"
-        ? "embedded_page"
-        : attempt.checkout_mode === "hosted"
-          ? "hosted"
-          : null;
+    if (
+      Date.parse(
+        attempt.reservation_expires_at
+      ) > Date.now()
+    ) {
+      return result(
+        "skipped",
+        "PACKAGE_RESERVATION_NOT_DUE"
+      );
+    }
 
-    const matches =
-      expectedUiMode !== null &&
-      session.mode === "payment" &&
-      String(session.ui_mode) === expectedUiMode &&
-      session.id === attempt.stripe_checkout_session_id &&
-      session.livemode === attempt.stripe_livemode &&
-      session.client_reference_id === attempt.id &&
-      session.metadata?.gowtrain_checkout_attempt_id === attempt.id &&
-      session.metadata?.package_id === attempt.package_id &&
-      session.metadata?.player_id === attempt.player_id &&
-      session.metadata?.trainer_id === attempt.trainer_id &&
-      session.metadata?.booking_type === "package" &&
-      session.metadata?.gowtrain_funds_flow ===
-        "separate_transfers_v1" &&
-      attempt.funds_flow === "separate_transfers_v1" &&
-      session.amount_total === attempt.amount_cents &&
-      session.currency === attempt.currency;
+    /*
+     * Actuele Checkout Session rechtstreeks
+     * bij Stripe ophalen.
+     */
 
-    if (!matches) {
-      console.warn(
-        "Pakketvrijgave geblokkeerd: Stripe-data wijkt af.",
-        {
-          attemptId: attempt.id,
-        }
+    const session =
+      await stripe.checkout.sessions.retrieve(
+        attempt.stripe_checkout_session_id
       );
 
-      return {
-        attemptId: attempt.id,
-        outcome: "skipped",
-        reason:
-          "Stripe-gegevens wijken af. Handmatige controle nodig.",
-      };
+    if (
+      !matchesWebsiteSession(
+        session,
+        attempt
+      )
+    ) {
+      return result(
+        "requires_review",
+        "PACKAGE_SESSION_CONTEXT_MISMATCH"
+      );
     }
+
+    /*
+     * Een succesvolle betaling altijd eerst
+     * langs de financiële bevestigingsprocedure.
+     */
 
     if (session.payment_status === "paid") {
-  const purchaseId = await confirmPaidPackageSessionById(
-    session.id,
-    attempt.id
-  );
-
-  console.log("Betaalde pakketaankoop hersteld via periodieke controle:", {
-    attemptId: attempt.id,
-    purchaseId,
-  });
-
-  return {
-    attemptId: attempt.id,
-    outcome: "confirmed",
-    reason:
-      "De geslaagde pakketbetaling is bevestigd of was al verwerkt.",
-  };
-}
-
-    if (session.status !== "expired") {
-      return {
-        attemptId: attempt.id,
-        outcome: "skipped",
-        reason:
-          "Stripe Checkout is nog niet verlopen. Niet vrijgegeven.",
-      };
+      return await confirmWebsitePayment(
+        session,
+        attempt
+      );
     }
-
-    if (session.payment_status !== "unpaid") {
-      return {
-        attemptId: attempt.id,
-        outcome: "skipped",
-        reason:
-          "Onverwachte betaalstatus. Niet vrijgegeven.",
-      };
-    }
-
-    if (attempt.paid_at !== null) {
-  return {
-    attemptId: attempt.id,
-    outcome: "skipped",
-    reason:
-      "Er staat een betaaldatum geregistreerd. Niet vrijgegeven.",
-  };
-}
-
-const paymentIntentId =
-  typeof session.payment_intent === "string"
-    ? session.payment_intent
-    : session.payment_intent?.id ?? null;
-
-let cancelledPaymentIntentId: string | null = null;
-
-if (paymentIntentId) {
-  /*
-   * De Session is hierboven al gecontroleerd op:
-   * - juiste betaalpoging;
-   * - expired;
-   * - unpaid.
-   *
-   * Controleer nu ook de gekoppelde Payment Intent.
-   */
-  const paymentIntent = await stripe.paymentIntents.retrieve(
-    paymentIntentId
-  );
-
-  const paymentIntentMatches =
-    paymentIntent.livemode === attempt.stripe_livemode &&
-    paymentIntent.amount === attempt.amount_cents &&
-    paymentIntent.currency === attempt.currency &&
-    paymentIntent.metadata.gowtrain_checkout_attempt_id ===
-      attempt.id &&
-    paymentIntent.metadata.package_id === attempt.package_id &&
-    paymentIntent.metadata.player_id === attempt.player_id &&
-    paymentIntent.metadata.trainer_id === attempt.trainer_id &&
-    paymentIntent.metadata.booking_type === "package" &&
-    paymentIntent.metadata.gowtrain_funds_flow ===
-      "separate_transfers_v1" &&
-    paymentIntent.transfer_data == null &&
-    paymentIntent.application_fee_amount == null &&
-    paymentIntent.on_behalf_of == null &&
-    (
-      attempt.stripe_payment_intent_id === null ||
-      attempt.stripe_payment_intent_id === paymentIntent.id
-    );
-
-  if (!paymentIntentMatches) {
-    return {
-      attemptId: attempt.id,
-      outcome: "skipped",
-      reason:
-        "De Payment Intent komt niet overeen met deze betaalpoging. Niet vrijgegeven.",
-    };
-  }
-
-  if (
-    paymentIntent.status !== "canceled" ||
-    paymentIntent.amount_received !== 0 ||
-    paymentIntent.canceled_at === null
-  ) {
-    return {
-      attemptId: attempt.id,
-      outcome: "skipped",
-      reason:
-        "De Payment Intent is niet definitief geannuleerd zonder ontvangen bedrag. Niet vrijgegeven.",
-    };
-  }
-
-  cancelledPaymentIntentId = paymentIntent.id;
-} else if (attempt.stripe_payment_intent_id !== null) {
-  return {
-    attemptId: attempt.id,
-    outcome: "skipped",
-    reason:
-      "De database bevat een Payment Intent die ontbreekt bij de Stripe Session. Eerst controleren.",
-  };
-}
 
     /*
-     * Stripe heeft de veilige situatie bevestigd.
-     *
-     * De databasefunctie vergrendelt vervolgens pakket en poging
-     * en controleert opnieuw of afsluiten nog is toegestaan.
+     * Een afgeronde Checkout zonder definitieve
+     * betaling kan nog in verwerking zijn.
      */
+
+    if (session.status === "complete") {
+      return result(
+        "pending",
+        "PACKAGE_CHECKOUT_PAYMENT_PENDING"
+      );
+    }
+
     /*
- * Kies de juiste afsluitfunctie.
- *
- * Beide situaties vereisen een verlopen, onbetaalde Session:
- * 1. Geen Payment Intent.
- * 2. Geverifieerde canceled Payment Intent met amount_received = 0.
- */
-const {
-  data: closed,
-  error: closeError,
-} = cancelledPaymentIntentId
-  ? await supabaseAdmin.rpc(
-      "close_cancelled_package_payment",
-      {
-        p_attempt_id: attempt.id,
-        p_checkout_session_id: session.id,
-        p_payment_intent_id: cancelledPaymentIntentId,
+     * Alleen definitief verlopen en onbetaalde
+     * Checkout Sessions kunnen worden afgesloten.
+     *
+     * Voor de huidige websitecheckout blijft Stripe
+     * de technische sessietermijn beheren.
+     */
+
+    if (session.status === "open") {
+      return result(
+        "pending",
+        "PACKAGE_CHECKOUT_STILL_OPEN"
+      );
+    }
+
+    if (
+      session.status !== "expired" ||
+      session.payment_status !== "unpaid"
+    ) {
+      return result(
+        "requires_review",
+        "PACKAGE_CHECKOUT_STATUS_UNCERTAIN"
+      );
+    }
+
+    const paymentIntentId =
+      getPaymentIntentId(session);
+
+    let cancelledPaymentIntentId:
+      | string
+      | null = null;
+
+    /*
+     * Eventuele PaymentIntent afzonderlijk controleren.
+     */
+
+    if (paymentIntentId) {
+      const intent =
+        await stripe.paymentIntents.retrieve(
+          paymentIntentId
+        );
+
+      if (
+        !matchesPaymentIntent(
+          intent,
+          paymentIntentId,
+          attempt
+        )
+      ) {
+        return result(
+          "requires_review",
+          "PACKAGE_INTENT_CONTEXT_MISMATCH"
+        );
       }
-    )
-  : await supabaseAdmin.rpc(
-      "close_expired_package_checkout",
-      {
-        p_attempt_id: attempt.id,
-        p_checkout_session_id: session.id,
+
+      /*
+       * Nooit vrijgeven wanneer Stripe een bedrag
+       * heeft ontvangen.
+       */
+
+      if (
+        intent.status === "succeeded" ||
+        intent.amount_received !== 0
+      ) {
+        return result(
+          "requires_review",
+          "PACKAGE_PAYMENT_EVIDENCE_PRESENT"
+        );
       }
-    );
+
+      if (
+        intent.status === "processing" ||
+        intent.status === "requires_action"
+      ) {
+        return result(
+          "pending",
+          "PACKAGE_INTENT_PROCESSING"
+        );
+      }
+
+      if (
+        intent.status !== "canceled" ||
+        intent.canceled_at === null
+      ) {
+        return result(
+          "requires_review",
+          "PACKAGE_INTENT_NOT_CANCELLED"
+        );
+      }
+
+      cancelledPaymentIntentId = intent.id;
+    } else if (
+      attempt.stripe_payment_intent_id !== null
+    ) {
+      return result(
+        "requires_review",
+        "PACKAGE_INTENT_REFERENCE_MISSING"
+      );
+    }
+
+    /*
+     * De bestaande databasefuncties controleren
+     * onder pakket- en betaalpoginglocks opnieuw
+     * of vrijgave nog verantwoord is.
+     */
+
+    const {
+      data: closed,
+      error: closeError,
+    } = cancelledPaymentIntentId
+      ? await admin.rpc(
+          "close_cancelled_package_payment",
+          {
+            p_attempt_id: attempt.id,
+
+            p_checkout_session_id: session.id,
+
+            p_payment_intent_id:
+              cancelledPaymentIntentId,
+          }
+        )
+      : await admin.rpc(
+          "close_expired_package_checkout",
+          {
+            p_attempt_id: attempt.id,
+
+            p_checkout_session_id: session.id,
+          }
+        );
 
     if (closeError) {
-      console.error("Pakketbetaalpoging afsluiten mislukt:", {
-        attemptId: attempt.id,
-        code: closeError.code,
-        message: closeError.message,
-      });
-
-      return {
-        attemptId: attempt.id,
-        outcome: "error",
-        reason:
-          "Databaseafsluiting kon niet worden bevestigd. Later opnieuw controleren.",
-      };
+      throw new Error(
+        "PACKAGE_WEBSITE_CLOSURE_FAILED"
+      );
     }
 
     if (closed !== true) {
-      return {
-        attemptId: attempt.id,
-        outcome: "skipped",
-        reason:
-          "De database staat vrijgave niet toe. Mogelijk is de poging ondertussen gewijzigd.",
-      };
+      return result(
+        "skipped",
+        "PACKAGE_DATABASE_RELEASE_NOT_ALLOWED"
+      );
     }
 
-    console.log("Verlopen pakketbetaalpoging afgesloten:", {
-      attemptId: attempt.id,
-      checkoutSessionId: session.id,
-    });
-
-    return {
-      attemptId: attempt.id,
-      outcome: "released",
-      reason:
-        "Verlopen, onbetaalde pakketbetaalpoging afgesloten.",
-    };
+    return result(
+      "released",
+      "PACKAGE_CHECKOUT_EXPIRED_UNPAID"
+    );
   } catch (error: unknown) {
-    console.error("Stripe-controle voor pakketvrijgave mislukt:", {
-      attemptId: attempt.id,
-      message:
-        error instanceof Error
-          ? error.message
-          : "Onbekende fout.",
-    });
+    const code =
+      error instanceof Error &&
+      /^PACKAGE_[A-Z0-9_]{1,100}$/.test(
+        error.message
+      )
+        ? error.message
+        : "PACKAGE_WEBSITE_INSPECTION_FAILED";
 
-    return {
-      attemptId: attempt.id,
-      outcome: "error",
-      reason:
-        "Controle niet afgerond. Geen vrijgave op basis van deze fout.",
-    };
+    console.error(
+      "Gowtrain websitepakketcontrole niet bevestigd.",
+      {
+        revision: WORKER_REVISION,
+        code,
+      }
+    );
+
+    return result(
+      "error",
+      code
+    );
   }
 }
 
-/*
- * Plan de volgende controle voordat Stripe wordt aangeroepen.
- *
- * Zo blijven overgeslagen pogingen niet telkens de eerste
- * plekken van de batch bezet houden.
- */
+/* -------------------------------------------------------------------------- */
+/* Websitecontrole reserveren                                                  */
+/* -------------------------------------------------------------------------- */
+
 async function scheduleAndInspect(
+  admin: AdminClient,
+  stripe: Stripe,
   attempt: PackageAttempt
 ): Promise<CleanupResult> {
   try {
+    /*
+     * Alleen Hosted en Embedded.
+     * Native PaymentSheet heeft een eigen workerclaim.
+     */
+
+    if (
+      attempt.checkout_mode !== "hosted" &&
+      attempt.checkout_mode !== "embedded"
+    ) {
+      return result(
+        "skipped",
+        "PACKAGE_NON_WEBSITE_CHANNEL"
+      );
+    }
+
     const checkedAt = new Date();
 
     const nextCheckAt = new Date(
-      checkedAt.getTime() + 10 * 60 * 1000
+      checkedAt.getTime() +
+        WEBSITE_RECHECK_MS
     );
 
+    /*
+     * Volgende controle reserveren voordat Stripe
+     * wordt benaderd.
+     *
+     * De voorwaardelijke update voorkomt dat twee
+     * gelijktijdige uitvoeringen dezelfde nog niet
+     * ingeplande controle overnemen.
+     */
+
     const {
-      data: scheduledAttempt,
+      data: scheduled,
       error: scheduleError,
-    } = await supabaseAdmin
+    } = await admin
       .from("checkout_attempts")
       .update({
-        next_cleanup_check_at: nextCheckAt.toISOString(),
-        updated_at: checkedAt.toISOString(),
+        next_cleanup_check_at:
+          nextCheckAt.toISOString(),
+
+        updated_at:
+          checkedAt.toISOString(),
       })
       .eq("id", attempt.id)
-      .in("status", ["open", "payment_processing"])
+      .eq("package_id", attempt.package_id)
+      .eq("checkout_mode", attempt.checkout_mode)
+      .eq("stripe_livemode", false)
+      .eq("funds_flow", "separate_transfers_v1")
+      .in("status", [
+        "open",
+        "payment_processing",
+      ])
       .eq(
         "stripe_checkout_session_id",
         attempt.stripe_checkout_session_id
+      )
+      .is("booking_id", null)
+      .is("paid_at", null)
+      .is("closed_at", null)
+      .lte(
+        "reservation_expires_at",
+        checkedAt.toISOString()
       )
       .lte(
         "next_cleanup_check_at",
         checkedAt.toISOString()
       )
-      .select("id")
+      .select(`
+        id,
+        package_id,
+        booking_id,
+        player_id,
+        trainer_id,
+        checkout_mode,
+        status,
+        amount_cents,
+        currency,
+        stripe_livemode,
+        funds_flow,
+        stripe_checkout_session_id,
+        stripe_payment_intent_id,
+        paid_at,
+        closed_at,
+        reservation_expires_at
+      `)
       .maybeSingle();
 
     if (scheduleError) {
-      console.error("Volgende pakketcontrole plannen mislukt:", {
-        attemptId: attempt.id,
-        code: scheduleError.code,
-        message: scheduleError.message,
-      });
-
-      return {
-        attemptId: attempt.id,
-        outcome: "error",
-        reason:
-          "De volgende controle kon niet worden gepland. Geen vrijgave uitgevoerd.",
-      };
+      throw new Error(
+        "PACKAGE_WEBSITE_SCHEDULE_FAILED"
+      );
     }
 
-    if (!scheduledAttempt) {
-      return {
-        attemptId: attempt.id,
-        outcome: "skipped",
-        reason:
-          "De poging is gewijzigd of een andere uitvoering heeft de controle al ingepland.",
-      };
+    if (!scheduled) {
+      return result(
+        "skipped",
+        "PACKAGE_ALREADY_SCHEDULED_OR_CHANGED"
+      );
     }
 
-    return await inspectAndRelease(attempt);
-  } catch (error: unknown) {
-    console.error("Pakketcontrole voorbereiden mislukt:", {
-      attemptId: attempt.id,
-      message:
-        error instanceof Error
-          ? error.message
-          : "Onbekende fout.",
-    });
+    /*
+     * De daadwerkelijk opgeslagen actuele poging
+     * gebruiken in plaats van het eerdere selectieresultaat.
+     */
+
+    return await inspectAndRelease(
+      admin,
+      stripe,
+      scheduled as PackageAttempt
+    );
+  } catch {
+    console.error(
+      "Gowtrain websitepakketcontrole niet ingepland.",
+      {
+        revision: WORKER_REVISION,
+
+        code:
+          "PACKAGE_WEBSITE_SCHEDULE_NOT_CONFIRMED",
+      }
+    );
+
+    return result(
+      "error",
+      "PACKAGE_WEBSITE_SCHEDULE_NOT_CONFIRMED"
+    );
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Websitebatch                                                                */
+/* -------------------------------------------------------------------------- */
+
+async function processWebsitePackages(
+  admin: AdminClient,
+  stripe: Stripe
+): Promise<WebsiteCleanupSummary> {
+  try {
+    const selectionTime =
+      new Date().toISOString();
+
+    const { data, error } = await admin
+      .from("checkout_attempts")
+      .select(`
+        id,
+        package_id,
+        booking_id,
+        player_id,
+        trainer_id,
+        checkout_mode,
+        status,
+        amount_cents,
+        currency,
+        stripe_livemode,
+        funds_flow,
+        stripe_checkout_session_id,
+        stripe_payment_intent_id,
+        paid_at,
+        closed_at,
+        reservation_expires_at
+      `)
+      .not("package_id", "is", null)
+      .is("booking_id", null)
+      .in("checkout_mode", [
+        "hosted",
+        "embedded",
+      ])
+      .not(
+        "stripe_checkout_session_id",
+        "is",
+        null
+      )
+      .in("status", [
+        "open",
+        "payment_processing",
+      ])
+      .eq("stripe_livemode", false)
+      .eq("funds_flow", "separate_transfers_v1")
+      .is("paid_at", null)
+      .is("closed_at", null)
+      .lte(
+        "reservation_expires_at",
+        selectionTime
+      )
+      .lte(
+        "next_cleanup_check_at",
+        selectionTime
+      )
+      .order("next_cleanup_check_at", {
+        ascending: true,
+      })
+      .order("reservation_expires_at", {
+        ascending: true,
+      })
+      .order("id", {
+        ascending: true,
+      })
+      .limit(WEBSITE_BATCH_LIMIT);
+
+    if (error) {
+      throw new Error(
+        "PACKAGE_WEBSITE_SELECTION_FAILED"
+      );
+    }
+
+    const attempts =
+      (data ?? []) as PackageAttempt[];
+
+    const results = await Promise.all(
+      attempts.map((attempt) =>
+        scheduleAndInspect(
+          admin,
+          stripe,
+          attempt
+        )
+      )
+    );
+
+    const count = (
+      outcome: CleanupResult["outcome"]
+    ): number =>
+      results.filter(
+        (item) => item.outcome === outcome
+      ).length;
+
+    const errors = count("error");
+
+    const requiresReview =
+      count("requires_review");
+
+    if (requiresReview > 0) {
+      const reviewReasons = results
+        .filter(
+          (item) =>
+            item.outcome === "requires_review"
+        )
+        .map((item) => item.reason);
+
+      console.warn(
+        "Gowtrain websitepakketbetalingen vereisen beoordeling.",
+        {
+          revision: WORKER_REVISION,
+
+          count: requiresReview,
+
+          reasons: reviewReasons,
+        }
+      );
+    }
 
     return {
-      attemptId: attempt.id,
-      outcome: "error",
-      reason:
-        "De controle kon niet worden voorbereid. Later opnieuw controleren.",
+      success: errors === 0,
+
+      checked: attempts.length,
+
+      confirmed: count("confirmed"),
+
+      released: count("released"),
+
+      pending: count("pending"),
+
+      skipped: count("skipped"),
+
+      requiresReview,
+
+      errors,
+
+      batchLimitReached:
+        attempts.length === WEBSITE_BATCH_LIMIT,
+    };
+  } catch {
+    console.error(
+      "Gowtrain automatische websitepakketverwerking mislukt.",
+      {
+        revision: WORKER_REVISION,
+
+        code:
+          "PACKAGE_WEBSITE_BATCH_NOT_CONFIRMED",
+      }
+    );
+
+    return {
+      success: false,
+
+      checked: 0,
+      confirmed: 0,
+      released: 0,
+      pending: 0,
+      skipped: 0,
+      requiresReview: 0,
+      errors: 1,
+
+      batchLimitReached: false,
     };
   }
 }
 
+/* -------------------------------------------------------------------------- */
+/* 3. Native PaymentSheet-pakketten                                            */
+/* -------------------------------------------------------------------------- */
+
+async function processNativePackages(
+  admin: AdminClient
+): Promise<NativePackageCleanupResult> {
+  try {
+    /*
+     * GT-011:
+     *
+     * - onderbroken PaymentIntent-aanmaak herstellen;
+     * - succesvolle betalingen alsnog bevestigen;
+     * - lopende betalingen hercontroleren;
+     * - verlopen, definitief onbetaalde pogingen afsluiten;
+     * - uitzonderingen registreren.
+     *
+     * De native helper verwerkt haar eigen claims
+     * en Stripe-verificatie.
+     */
+
+    return await processNativePackageCleanup(
+      admin
+    );
+  } catch {
+    return {
+      success: false,
+
+      state: "error",
+
+      processed: 0,
+
+      stage: "native_package_unexpected_error",
+
+      outcome: null,
+
+      diagnosticRecorded: false,
+    };
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 4. Centrale automatische pakketworker                                       */
+/* -------------------------------------------------------------------------- */
+
 export async function GET(
   request: NextRequest
 ): Promise<NextResponse> {
-  if (
-    request.headers.get("authorization") !==
-    `Bearer ${cronSecret}`
-  ) {
-    return json(
-      { error: "Niet geautoriseerd." },
-      401
-    );
-  }
+  const startedAt = Date.now();
 
-  let closedBeforeStripe = 0;
+  let stage = "configuration";
 
   try {
-    const livemode = getStripeLivemode();
-
-    /*
-     * 1. Sluit verlopen reserved-pogingen af waarvoor
-     * nog nooit een Stripe-aanroep is voorbereid.
-     *
-     * De databasefunctie controleert dit opnieuw onder locks.
-     * Creating-pogingen vallen hier nadrukkelijk niet onder.
-     */
-    const {
-      data: unstartedClosed,
-      error: unstartedError,
-    } = await supabaseAdmin.rpc(
-      "close_unstarted_package_checkouts",
-      {
-        p_stripe_livemode: livemode,
-        p_limit: 20,
-      }
+    const cronSecret = requiredEnv(
+      "CRON_SECRET"
     );
 
-    if (unstartedError) {
-      console.error(
-        "Niet-gestarte pakketpogingen afsluiten mislukt:",
+    if (
+      !isAuthorized(
+        request,
+        cronSecret
+      )
+    ) {
+      return json(
         {
-          code: unstartedError.code,
-          message: unstartedError.message,
-        }
+          error: "Niet geautoriseerd.",
+        },
+        401
+      );
+    }
+
+    /*
+     * LIVE-068:
+     * De volledige nieuwe pakketverwerking draait
+     * uitsluitend in de Stripe-testomgeving.
+     *
+     * Productieondersteuning wordt gezamenlijk
+     * geconfigureerd in werkblok 3.
+     */
+
+    const stripeKey = requiredEnv(
+      "STRIPE_SECRET_KEY"
+    );
+
+    const livemode = getStripeLivemode(
+      stripeKey
+    );
+
+    if (livemode) {
+      return json(
+        {
+          success: false,
+
+          revision: WORKER_REVISION,
+
+          code:
+            "PACKAGE_CLEANUP_LIVE_NOT_ENABLED",
+
+          error:
+            "De productieomgeving voor pakketverwerking is nog niet geactiveerd.",
+        },
+        503
+      );
+    }
+
+    const stripe = new Stripe(stripeKey, {
+      timeout: 10_000,
+      maxNetworkRetries: 0,
+    });
+
+    const admin = createAdmin();
+
+    stage = "package_processing";
+
+    /*
+     * Drie afzonderlijke verwerkingsroutes.
+     *
+     * 1. Ongebruikte reserveringen:
+     *    maximaal 20 per uitvoering.
+     *
+     * 2. Gestarte websitebetalingen:
+     *    maximaal 5 per uitvoering.
+     *
+     * 3. Gestarte native pakketbetalingen:
+     *    maximaal 1 per uitvoering.
+     *
+     * Geen tweede Cron Job noodzakelijk.
+     */
+
+    const [
+      unstarted,
+      website,
+      native,
+    ] = await Promise.all([
+      processUnstartedPackages(admin),
+
+      processWebsitePackages(
+        admin,
+        stripe
+      ),
+
+      processNativePackages(admin),
+    ]);
+
+    stage = "result_validation";
+
+    const nativeOutcome =
+      "outcome" in native
+        ? native.outcome
+        : null;
+
+    const successful =
+      unstarted.success &&
+      website.success &&
+      native.success;
+
+    const nativeClosed =
+      native.success &&
+      nativeOutcome === "closed"
+        ? 1
+        : 0;
+
+    const nativeConfirmed =
+      native.success &&
+      nativeOutcome === "payment_applied"
+        ? 1
+        : 0;
+
+    const nativePending =
+      native.success &&
+      nativeOutcome === "payment_pending"
+        ? 1
+        : 0;
+
+    const nativeReview =
+      native.success &&
+      nativeOutcome === "requires_review"
+        ? 1
+        : 0;
+
+    const nativeRecovered =
+      native.success &&
+      nativeOutcome === "intent_recovered"
+        ? 1
+        : 0;
+
+    const closedBeforeStripe =
+      unstarted.closed ?? 0;
+
+    const totalReleased =
+      closedBeforeStripe +
+      website.released +
+      nativeClosed;
+
+    const totalConfirmed =
+      website.confirmed +
+      nativeConfirmed;
+
+    const totalPending =
+      website.pending +
+      nativePending;
+
+    const requiresReview =
+      website.requiresReview +
+      nativeReview;
+
+    const technicalErrors =
+      (unstarted.success ? 0 : 1) +
+      website.errors +
+      (native.success ? 0 : 1);
+
+    const durationMs =
+      Date.now() - startedAt;
+
+    const summary = {
+      closedBeforeStripe,
+
+      websiteChecked:
+        website.checked,
+
+      websiteReleased:
+        website.released,
+
+      websiteConfirmed:
+        website.confirmed,
+
+      websitePending:
+        website.pending,
+
+      websiteSkipped:
+        website.skipped,
+
+      nativeChecked:
+        native.processed,
+
+      nativeClosed,
+
+      nativeConfirmed,
+
+      nativeRecovered,
+
+      nativePending,
+
+      totalReleased,
+
+      totalConfirmed,
+
+      totalPending,
+
+      requiresReview,
+
+      technicalErrors,
+
+      unstartedBatchLimitReached:
+        unstarted.closed ===
+        UNSTARTED_BATCH_LIMIT,
+
+      websiteBatchLimitReached:
+        website.batchLimitReached,
+
+      durationMs,
+    };
+
+    const diagnostic = {
+      revision: WORKER_REVISION,
+
+      success: successful,
+
+      ...summary,
+
+      nativeState:
+        native.state,
+
+      nativeOutcome,
+
+      nativeErrorStage:
+        native.success
+          ? null
+          : native.stage,
+    };
+
+    /*
+     * Geen persoonsgegevens, Stripe-objecten,
+     * betalingsreferenties of claimtokens loggen.
+     */
+
+    if (!successful) {
+      console.error(
+        "Gowtrain automatische pakketverwerking niet volledig bevestigd.",
+        diagnostic
       );
 
       return json(
         {
           success: false,
+
+          revision: WORKER_REVISION,
+
+          code:
+            "PACKAGE_CLEANUP_INCOMPLETE",
+
+          summary,
+
+          unstarted,
+
+          website,
+
+          native,
+
           error:
-            "Niet-gestarte pakketreserveringen konden niet worden afgesloten.",
+            "De pakketverwerking kon niet volledig worden bevestigd.",
         },
         503
       );
     }
 
     if (
-      typeof unstartedClosed !== "number" ||
-      !Number.isInteger(unstartedClosed) ||
-      unstartedClosed < 0
+      requiresReview > 0 ||
+      website.batchLimitReached ||
+      unstarted.closed ===
+        UNSTARTED_BATCH_LIMIT ||
+      durationMs >= 60_000
     ) {
-      throw new Error(
-        "De database gaf geen geldig aantal afgesloten reserveringen terug."
+      console.warn(
+        "Gowtrain automatische pakketverwerking vereist aandacht.",
+        diagnostic
+      );
+    } else if (
+      totalReleased > 0 ||
+      totalConfirmed > 0 ||
+      website.checked > 0 ||
+      native.processed > 0
+    ) {
+      console.info(
+        "Gowtrain automatische pakketverwerking uitgevoerd.",
+        diagnostic
       );
     }
 
-    closedBeforeStripe = unstartedClosed;
+    return json({
+      success: true,
 
-    if (closedBeforeStripe > 0) {
-      console.log("Niet-gestarte pakketreserveringen afgesloten:", {
-        count: closedBeforeStripe,
-      });
-    }
+      revision: WORKER_REVISION,
 
-    /*
-     * 2. Selecteer open pogingen met een opgeslagen Session-ID.
-     *
-     * Alleen dezelfde Stripe-omgeving wordt verwerkt.
-     * Creating, payment_processing en review_required
-     * worden nog niet automatisch afgehandeld.
-     */
-    const selectionTime = new Date().toISOString();
+      closedBeforeStripe,
 
-    const { data, error } = await supabaseAdmin
-      .from("checkout_attempts")
-      .select(
-        `
-          id,
-          package_id,
-          player_id,
-          trainer_id,
-          checkout_mode,
-          status,
-          amount_cents,
-          currency,
-          stripe_livemode,
-          funds_flow,
-          stripe_checkout_session_id,
-          stripe_payment_intent_id,
-          paid_at,
-          reservation_expires_at
-        `
-      )
-      .not("package_id", "is", null)
-      .not("stripe_checkout_session_id", "is", null)
-      .in("status", ["open", "payment_processing"])
-      .eq("stripe_livemode", livemode)
-      .eq("funds_flow", "separate_transfers_v1")
-      .lte("reservation_expires_at", selectionTime)
-      .lte("next_cleanup_check_at", selectionTime)
-      .order("next_cleanup_check_at", { ascending: true })
-      .order("reservation_expires_at", { ascending: true })
-      .limit(5);
+      checked:
+        website.checked + native.processed,
 
-    if (error) {
-      console.error("Verlopen pakketpogingen ophalen mislukt:", {
-        code: error.code,
-        message: error.message,
-      });
+      confirmed:
+        totalConfirmed,
 
-      return json(
-        {
-          success: false,
-          closedBeforeStripe,
-          error:
-            "Pakketbetaalpogingen konden niet worden opgehaald.",
-        },
-        503
-      );
-    }
+      released:
+        totalReleased,
 
-    const attempts = (data ?? []) as PackageAttempt[];
+      skipped:
+        website.skipped,
 
-    /*
-     * 3. Plan en controleer maximaal vijf Stripe Sessions.
-     */
-    const results: CleanupResult[] = await Promise.all(
-      attempts.map(scheduleAndInspect)
-    );
+      errors:
+        technicalErrors,
 
-    const released = results.filter(
-      (result) => result.outcome === "released"
-    ).length;
+      summary,
 
-    const skipped = results.filter(
-      (result) => result.outcome === "skipped"
-    ).length;
+      unstarted,
 
-    const errors = results.filter(
-      (result) => result.outcome === "error"
-    ).length;
+      website,
 
-    const confirmed = results.filter(
-  (result) => result.outcome === "confirmed"
-).length;
-
-    return json(
-      {
-        success: errors === 0,
-        closedBeforeStripe,
-        checked: attempts.length,
-        confirmed,
-        released,
-        skipped,
-        errors,
-        results,
-      },
-      errors > 0 ? 503 : 200
-    );
-  } catch (error: unknown) {
-    console.error("Pakketopruiming mislukt:", {
-      message:
-        error instanceof Error
-          ? error.message
-          : "Onbekende fout.",
+      native,
     });
+  } catch (error: unknown) {
+    const diagnosticCode =
+      error instanceof Error &&
+      /^PACKAGE_[A-Z0-9_]{1,100}$/.test(
+        error.message
+      )
+        ? error.message
+        : "PACKAGE_CLEANUP_UNEXPECTED_ERROR";
+
+    console.error(
+      "Gowtrain automatische pakketworker mislukt.",
+      {
+        revision: WORKER_REVISION,
+        stage,
+        code: diagnosticCode,
+        durationMs: Date.now() - startedAt,
+      }
+    );
 
     return json(
       {
         success: false,
-        closedBeforeStripe,
-        error: "De pakketopruiming kon niet worden afgerond.",
+
+        revision: WORKER_REVISION,
+
+        code: "PACKAGE_CLEANUP_NOT_CONFIRMED",
+
+        error:
+          "De automatische pakketverwerking kon niet worden afgerond.",
       },
-      500
+      503
     );
   }
 }

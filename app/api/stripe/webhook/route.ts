@@ -23,22 +23,34 @@ import {
   syncSingleEmbeddedPayment,
 } from "@/lib/sync-single-embedded-payment";
 
+import {
+  syncNativePackagePayment,
+} from "@/lib/sync-native-package-payment";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 90;
 
-const WEBHOOK_REVISION = "gowtrain-stripe-webhook-v3";
+const WEBHOOK_REVISION = "gowtrain-stripe-webhook-v4";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const SESSION_PATTERN = /^cs_test_[A-Za-z0-9]+$/;
 
+const INTENT_PATTERN = /^pi_[A-Za-z0-9]+$/;
+
+/* -------------------------------------------------------------------------- */
+/* Algemene configuratie                                                       */
+/* -------------------------------------------------------------------------- */
+
 function getRequiredEnv(name: string): string {
   const value = process.env[name]?.trim();
 
   if (!value) {
-    throw new Error("STRIPE_WEBHOOK_CONFIGURATION_MISSING");
+    throw new Error(
+      "STRIPE_WEBHOOK_CONFIGURATION_MISSING"
+    );
   }
 
   return value;
@@ -59,7 +71,8 @@ function jsonResponse(
     status,
     headers: {
       "Cache-Control": "no-store",
-      "X-Gowtrain-Webhook-Revision": WEBHOOK_REVISION,
+      "X-Gowtrain-Webhook-Revision":
+        WEBHOOK_REVISION,
     },
   });
 }
@@ -114,16 +127,18 @@ function assertPlatformTestEvent(
 async function syncTrainerStripeStatus(
   eventAccount: Stripe.Account
 ): Promise<void> {
-  const { data: trainer, error: trainerError } =
-    await supabaseAdmin
-      .from("trainers")
-      .select(`
-        id,
-        stripe_account_id,
-        stripe_account_api
-      `)
-      .eq("stripe_account_id", eventAccount.id)
-      .maybeSingle();
+  const {
+    data: trainer,
+    error: trainerError,
+  } = await supabaseAdmin
+    .from("trainers")
+    .select(`
+      id,
+      stripe_account_id,
+      stripe_account_api
+    `)
+    .eq("stripe_account_id", eventAccount.id)
+    .maybeSingle();
 
   if (trainerError) {
     throw new Error(
@@ -135,6 +150,7 @@ async function syncTrainerStripeStatus(
     console.warn(
       "Gowtrain Stripe Connect-event zonder opgeslagen koppeling.",
       {
+        revision: WEBHOOK_REVISION,
         reason: "NO_STORED_ACCOUNT_LINK",
       }
     );
@@ -143,12 +159,13 @@ async function syncTrainerStripeStatus(
   }
 
   /*
-   * Accounts v2 hebben een afzonderlijke statusverwerking.
-   * Een v1 account.updated-event mag deze gegevens niet
-   * met een afwijkende interpretatie overschrijven.
+   * Accounts v2 hebben een afzonderlijke
+   * statusverwerking.
    */
 
-  if (trainer.stripe_account_api === "accounts_v2") {
+  if (
+    trainer.stripe_account_api === "accounts_v2"
+  ) {
     return;
   }
 
@@ -159,7 +176,8 @@ async function syncTrainerStripeStatus(
   if (
     account.id !== trainer.stripe_account_id ||
     account.type !== "express" ||
-    account.metadata?.gowtrain_trainer_id !== trainer.id
+    account.metadata?.gowtrain_trainer_id !==
+      trainer.id
   ) {
     throw new Error(
       "CONNECT_ACCOUNT_CONTEXT_MISMATCH"
@@ -170,31 +188,33 @@ async function syncTrainerStripeStatus(
     account.details_submitted === true &&
     account.payouts_enabled === true;
 
-  const { data: updated, error: updateError } =
-    await supabaseAdmin
-      .from("trainers")
-      .update({
-        stripe_details_submitted:
-          account.details_submitted === true,
+  const {
+    data: updated,
+    error: updateError,
+  } = await supabaseAdmin
+    .from("trainers")
+    .update({
+      stripe_details_submitted:
+        account.details_submitted === true,
 
-        stripe_charges_enabled:
-          account.charges_enabled === true,
+      stripe_charges_enabled:
+        account.charges_enabled === true,
 
-        stripe_payouts_enabled:
-          account.payouts_enabled === true,
+      stripe_payouts_enabled:
+        account.payouts_enabled === true,
 
-        stripe_onboarding_completed_at:
-          onboardingComplete
-            ? new Date().toISOString()
-            : null,
-      })
-      .eq("id", trainer.id)
-      .eq("stripe_account_id", account.id)
-      .or(
-        "stripe_account_api.is.null,stripe_account_api.eq.accounts_v1"
-      )
-      .select("id")
-      .maybeSingle();
+      stripe_onboarding_completed_at:
+        onboardingComplete
+          ? new Date().toISOString()
+          : null,
+    })
+    .eq("id", trainer.id)
+    .eq("stripe_account_id", account.id)
+    .or(
+      "stripe_account_api.is.null,stripe_account_api.eq.accounts_v1"
+    )
+    .select("id")
+    .maybeSingle();
 
   if (updateError || !updated) {
     throw new Error(
@@ -204,7 +224,7 @@ async function syncTrainerStripeStatus(
 }
 
 /* -------------------------------------------------------------------------- */
-/* Lespakketbetalingen                                                        */
+/* Websitebetalingen lespakketten                                              */
 /* -------------------------------------------------------------------------- */
 
 async function confirmPaidPackageSession(
@@ -222,7 +242,7 @@ async function confirmPaidPackageSession(
   }
 
   console.info(
-    "Gowtrain pakketaankoop verwerkt.",
+    "Gowtrain website-pakketaankoop verwerkt.",
     {
       revision: WEBHOOK_REVISION,
       outcome: "package_confirmed",
@@ -231,7 +251,207 @@ async function confirmPaidPackageSession(
 }
 
 /* -------------------------------------------------------------------------- */
-/* Nieuwe Embedded Checkout-betalingen                                          */
+/* GT-011 — Native pakketbetalingen                                            */
+/* -------------------------------------------------------------------------- */
+
+async function processNativePackagePayment(
+  paymentIntent: Stripe.PaymentIntent,
+  attemptId: string,
+  packageId: string
+): Promise<void> {
+  if (
+    !isUuid(attemptId) ||
+    !isUuid(packageId) ||
+    !INTENT_PATTERN.test(paymentIntent.id) ||
+    paymentIntent.livemode !== false
+  ) {
+    throw new Error(
+      "NATIVE_PACKAGE_WEBHOOK_INPUT_INVALID"
+    );
+  }
+
+  const metadata = paymentIntent.metadata ?? {};
+
+  /*
+   * Een native pakketbetaling mag niet worden
+   * verward met een losse training of Checkout.
+   */
+
+  if (
+    metadata.gowtrain_package_payment_attempt_id !==
+      attemptId ||
+    metadata.gowtrain_package_id !== packageId ||
+    metadata.gowtrain_booking_type !== "package" ||
+    metadata.gowtrain_payment_channel !==
+      "paymentsheet" ||
+    metadata.gowtrain_funds_flow !==
+      "separate_transfers_v1" ||
+    !isUuid(metadata.gowtrain_trainer_id) ||
+    !isUuid(metadata.gowtrain_player_id) ||
+    metadata.gowtrain_single_payment_attempt_id ||
+    metadata.gowtrain_checkout_attempt_id ||
+    metadata.gowtrain_booking_id
+  ) {
+    throw new Error(
+      "NATIVE_PACKAGE_WEBHOOK_METADATA_INVALID"
+    );
+  }
+
+  /*
+   * De actuele PaymentIntent en Charge worden
+   * opnieuw rechtstreeks bij Stripe opgehaald.
+   *
+   * Niet uitsluitend vertrouwen op de gegevens
+   * uit het ontvangen webhookevent.
+   */
+
+  const result = await syncNativePackagePayment(
+    paymentIntent.id
+  );
+
+  if (!result.handled) {
+    throw new Error(
+      "NATIVE_PACKAGE_WEBHOOK_NOT_RECOGNIZED"
+    );
+  }
+
+  if (
+    result.attemptId !== attemptId ||
+    result.packageId !== packageId
+  ) {
+    throw new Error(
+      "NATIVE_PACKAGE_WEBHOOK_RESULT_MISMATCH"
+    );
+  }
+
+  /*
+   * Betaling vereist administratieve beoordeling.
+   *
+   * De synchronisatiehelper moet hiervoor eerst
+   * een duurzame registratie hebben opgeslagen.
+   */
+
+  if (result.outcome === "needs_review") {
+    const {
+      data: reviewAttempt,
+      error: reviewError,
+    } = await supabaseAdmin
+      .from("checkout_attempts")
+      .select(`
+        id,
+        package_id,
+        checkout_mode,
+        status,
+        stripe_payment_intent_id,
+        stripe_livemode,
+        last_error
+      `)
+      .eq("id", attemptId)
+      .eq("package_id", packageId)
+      .maybeSingle();
+
+    if (
+      reviewError ||
+      !reviewAttempt ||
+      reviewAttempt.checkout_mode !==
+        "paymentsheet" ||
+      reviewAttempt.stripe_livemode !== false ||
+      reviewAttempt.status !== "review_required" ||
+      reviewAttempt.stripe_payment_intent_id !==
+        paymentIntent.id ||
+      reviewAttempt.last_error !== result.reviewCode
+    ) {
+      throw new Error(
+        "NATIVE_PACKAGE_WEBHOOK_REVIEW_NOT_CONFIRMED"
+      );
+    }
+
+    console.warn(
+      "Gowtrain native pakketbetaling geregistreerd voor beoordeling.",
+      {
+        revision: WEBHOOK_REVISION,
+        outcome: result.outcome,
+        reviewCode: result.reviewCode,
+      }
+    );
+
+    return;
+  }
+
+  /*
+   * Een geslaagde Stripe-webhook mag niet als
+   * succesvol verwerkt worden beschouwd zolang
+   * de financiële verificatie nog niet rond is.
+   */
+
+  if (
+    result.outcome === "not_succeeded" ||
+    result.outcome === "payment_pending"
+  ) {
+    throw new Error(
+      "NATIVE_PACKAGE_WEBHOOK_SUCCESS_NOT_CONFIRMED"
+    );
+  }
+
+  if (
+    result.outcome !== "applied" &&
+    result.outcome !== "already_applied"
+  ) {
+    throw new Error(
+      "NATIVE_PACKAGE_WEBHOOK_UNKNOWN_OUTCOME"
+    );
+  }
+
+  if (
+    !result.paymentRecorded ||
+    !isUuid(result.purchaseId) ||
+    ![5, 8, 10, 12].includes(result.lessonCount) ||
+    !Number.isInteger(result.participantCount) ||
+    result.participantCount < 1 ||
+    result.participantCount > 4 ||
+    metadata.gowtrain_participant_count !==
+      String(result.participantCount) ||
+    metadata.gowtrain_lesson_count !==
+      String(result.lessonCount)
+  ) {
+    throw new Error(
+      "NATIVE_PACKAGE_WEBHOOK_CONFIRMATION_INVALID"
+    );
+  }
+
+  /*
+   * LATERE REFUNDS OF BETAALGESCHILLEN
+   *
+   * Geen bestaande boekingen opnieuw bevestigen.
+   * Geen automatische trainertransfer uitvoeren.
+   */
+
+  if (result.financialReviewRequired) {
+    console.warn(
+      "Gowtrain bestaande native pakketaankoop vereist financiële beoordeling.",
+      {
+        revision: WEBHOOK_REVISION,
+        outcome: result.outcome,
+        financialReviewRequired: true,
+      }
+    );
+
+    return;
+  }
+
+  console.info(
+    "Gowtrain native pakketaankoop verwerkt.",
+    {
+      revision: WEBHOOK_REVISION,
+      outcome: result.outcome,
+      lessonCount: result.lessonCount,
+      participantCount: result.participantCount,
+    }
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Embedded Checkout losse trainingen                                         */
 /* -------------------------------------------------------------------------- */
 
 async function processEmbeddedPayment(
@@ -269,10 +489,6 @@ async function processEmbeddedPayment(
       "EMBEDDED_WEBHOOK_RESULT_MISMATCH"
     );
   }
-
-  /*
-   * Financieel geverifieerde betaling.
-   */
 
   if (result.paymentRecorded) {
     if (result.outcome === "needs_review") {
@@ -320,22 +536,11 @@ async function processEmbeddedPayment(
     );
   }
 
-  /*
-   * Een Stripe-event dat een succesvolle betaling meldt
-   * mag niet worden afgehandeld als definitief verwerkt
-   * zolang de actuele verificatie dat niet bevestigt.
-   */
-
   if (paymentExpected) {
     throw new Error(
       "EMBEDDED_WEBHOOK_SUCCESS_NOT_CONFIRMED"
     );
   }
-
-  /*
-   * Een afwijkende financiële uitkomst zonder duurzame
-   * betalingsregistratie mag niet stilzwijgend verdwijnen.
-   */
 
   if (result.outcome === "requires_review") {
     console.warn(
@@ -352,12 +557,8 @@ async function processEmbeddedPayment(
   }
 
   /*
-   * LIVE-001 / LIVE-081:
-   * Openstaande, verlopen en nog verwerkte betalingen
-   * worden niet rechtstreeks vanuit de webhook vrijgegeven.
-   *
-   * De automatische opruimprocedure wordt in fase 1.5D
-   * aangesloten.
+   * De automatische worker behandelt de
+   * daadwerkelijke reserveringsafsluiting.
    */
 
   console.info(
@@ -378,10 +579,6 @@ async function confirmLegacyCheckoutSession(
   session: Stripe.Checkout.Session,
   bookingId: string
 ): Promise<void> {
-  /*
-   * De actuele sessie opnieuw bij Stripe ophalen.
-   */
-
   const currentSession =
     await stripe.checkout.sessions.retrieve(
       session.id
@@ -408,17 +605,12 @@ async function confirmLegacyCheckoutSession(
 
   if (
     !paymentIntentId ||
-    !/^pi_[A-Za-z0-9]+$/.test(paymentIntentId)
+    !INTENT_PATTERN.test(paymentIntentId)
   ) {
     throw new Error(
       "LEGACY_CHECKOUT_INTENT_MISSING"
     );
   }
-
-  /*
-   * Een nieuwe geregistreerde betaalpoging nooit via
-   * de oude bevestigingsfunctie afronden.
-   */
 
   const context = await getSingleLessonPaymentContext(
     supabaseAdmin,
@@ -431,23 +623,25 @@ async function confirmLegacyCheckoutSession(
     );
   }
 
-  const { data: booking, error: bookingError } =
-    await supabaseAdmin
-      .from("bookings")
-      .select(`
-        id,
-        trainer_id,
-        slot_id,
-        package_purchase_id,
-        status,
-        total_price_cents,
-        currency,
-        paid_at,
-        stripe_checkout_session_id,
-        stripe_payment_intent_id
-      `)
-      .eq("id", bookingId)
-      .maybeSingle();
+  const {
+    data: booking,
+    error: bookingError,
+  } = await supabaseAdmin
+    .from("bookings")
+    .select(`
+      id,
+      trainer_id,
+      slot_id,
+      package_purchase_id,
+      status,
+      total_price_cents,
+      currency,
+      paid_at,
+      stripe_checkout_session_id,
+      stripe_payment_intent_id
+    `)
+    .eq("id", bookingId)
+    .maybeSingle();
 
   if (
     bookingError ||
@@ -489,11 +683,6 @@ async function confirmLegacyCheckoutSession(
     );
   }
 
-  /*
-   * Een eerder volledig geregistreerde betaling niet
-   * opnieuw bevestigen en latere annuleringen behouden.
-   */
-
   if (
     booking.paid_at !== null &&
     booking.stripe_checkout_session_id ===
@@ -520,9 +709,10 @@ async function confirmLegacyCheckoutSession(
     );
   }
 
-  const intent = await stripe.paymentIntents.retrieve(
-    paymentIntentId
-  );
+  const intent =
+    await stripe.paymentIntents.retrieve(
+      paymentIntentId
+    );
 
   if (
     intent.id !== paymentIntentId ||
@@ -586,13 +776,6 @@ async function confirmLegacyCheckoutSession(
     );
   }
 
-  /*
-   * Bestaande legacy-bevestigingsfunctie.
-   *
-   * Een false-resultaat niet meer als succesvolle
-   * betalingsverwerking beschouwen.
-   */
-
   const { data: confirmed, error } =
     await supabaseAdmin.rpc(
       "confirm_paid_booking",
@@ -608,10 +791,6 @@ async function confirmLegacyCheckoutSession(
       "LEGACY_CHECKOUT_CONFIRMATION_NOT_APPLIED"
     );
   }
-
-  /*
-   * Controleer de werkelijk opgeslagen betalingsrelatie.
-   */
 
   const {
     data: storedBooking,
@@ -687,11 +866,25 @@ async function processCheckoutSessionEvent(
     metadata.gowtrain_booking_id?.trim() || null;
 
   const attemptId =
-    metadata.gowtrain_single_payment_attempt_id?.trim() ||
-    null;
+    metadata.gowtrain_single_payment_attempt_id
+      ?.trim() || null;
 
   const channel =
     metadata.gowtrain_payment_channel?.trim() || null;
+
+  /*
+   * Een native pakketaankoop gebruikt geen
+   * Stripe Checkout Session.
+   */
+
+  if (
+    metadata.gowtrain_package_payment_attempt_id ||
+    metadata.gowtrain_booking_type === "package"
+  ) {
+    throw new Error(
+      "NATIVE_PACKAGE_UNEXPECTED_CHECKOUT_SESSION"
+    );
+  }
 
   const packageCheckout =
     metadata.booking_type === "package" ||
@@ -703,11 +896,15 @@ async function processCheckoutSessionEvent(
       "checkout.session.async_payment_succeeded";
 
   /*
-   * 1. Lespakketten.
+   * 1. Bestaande websitebetalingen lespakketten.
    */
 
   if (packageCheckout) {
-    if (attemptId || channel === "embedded") {
+    if (
+      attemptId ||
+      channel === "embedded" ||
+      channel === "paymentsheet"
+    ) {
       throw new Error(
         "PACKAGE_CHECKOUT_SINGLE_PAYMENT_CONFLICT"
       );
@@ -718,11 +915,6 @@ async function processCheckoutSessionEvent(
       event.type ===
         "checkout.session.async_payment_failed"
     ) {
-      /*
-       * Bestaande pakketworkers behandelen de werkelijke
-       * financiële afsluiting en het herstel.
-       */
-
       console.info(
         "Gowtrain pakketcheckout vereist statuscontrole.",
         {
@@ -744,7 +936,7 @@ async function processCheckoutSessionEvent(
   }
 
   /*
-   * 2. Nieuwe Embedded Checkout voor losse trainingen.
+   * 2. Embedded Checkout losse trainingen.
    */
 
   if (attemptId || channel === "embedded") {
@@ -771,8 +963,7 @@ async function processCheckoutSessionEvent(
   }
 
   /*
-   * 3. Controleer een eventueel reeds opgeslagen
-   * Embedded-sessieverband als metadata ontbreekt.
+   * 3. Bestaande sessiekoppeling controleren.
    */
 
   const {
@@ -836,11 +1027,6 @@ async function processCheckoutSessionEvent(
     event.type ===
       "checkout.session.async_payment_failed"
   ) {
-    /*
-     * Alleen signaleren. Nooit rechtstreeks een bestaande
-     * reservering vrijgeven op basis van dit event.
-     */
-
     console.info(
       "Gowtrain bestaande Checkout vereist controle.",
       {
@@ -872,9 +1058,16 @@ async function processSucceededPaymentIntent(
 ): Promise<void> {
   const metadata = paymentIntent.metadata ?? {};
 
-  const attemptId =
-    metadata.gowtrain_single_payment_attempt_id?.trim() ||
-    null;
+  const singleAttemptId =
+    metadata.gowtrain_single_payment_attempt_id
+      ?.trim() || null;
+
+  const nativePackageAttemptId =
+    metadata.gowtrain_package_payment_attempt_id
+      ?.trim() || null;
+
+  const nativePackageId =
+    metadata.gowtrain_package_id?.trim() || null;
 
   const bookingId =
     metadata.gowtrain_booking_id?.trim() || null;
@@ -882,15 +1075,25 @@ async function processSucceededPaymentIntent(
   const channel =
     metadata.gowtrain_payment_channel?.trim() || null;
 
+  const declaresNativePackage =
+    nativePackageAttemptId !== null ||
+    nativePackageId !== null ||
+    metadata.gowtrain_booking_type === "package";
+
   /*
-   * Productiebetalingen en connected-accountbetalingen
-   * vallen buiten de huidige testimplementatie.
+   * LIVE-068:
+   * Live-betalingen en betalingen op connected
+   * accounts vallen buiten deze testimplementatie.
    */
 
   if (event.livemode || event.account) {
-    if (attemptId || channel === "embedded") {
+    if (
+      singleAttemptId ||
+      declaresNativePackage ||
+      channel === "embedded"
+    ) {
       throw new Error(
-        "SINGLE_PAYMENT_UNSUPPORTED_EVENT_CONTEXT"
+        "PAYMENT_UNSUPPORTED_EVENT_CONTEXT"
       );
     }
 
@@ -901,7 +1104,8 @@ async function processSucceededPaymentIntent(
 
   if (
     paymentIntent.livemode !== false ||
-    !/^pi_[A-Za-z0-9]+$/.test(paymentIntent.id)
+    paymentIntent.status !== "succeeded" ||
+    !INTENT_PATTERN.test(paymentIntent.id)
   ) {
     throw new Error(
       "PAYMENT_INTENT_EVENT_INVALID"
@@ -909,11 +1113,17 @@ async function processSucceededPaymentIntent(
   }
 
   /*
-   * Controleer een eventueel bestaande databasekoppeling.
+   * Beide potentiële betaalregistraties controleren.
+   *
+   * Eén PaymentIntent mag niet zowel een pakket
+   * als een losse training financieren.
    */
 
-  const { data: linked, error: linkedError } =
-    await supabaseAdmin
+  const [
+    singleLinkResult,
+    packageLinkResult,
+  ] = await Promise.all([
+    supabaseAdmin
       .from("single_lesson_payment_attempts")
       .select(`
         id,
@@ -921,30 +1131,159 @@ async function processSucceededPaymentIntent(
         channel,
         stripe_checkout_session_id
       `)
-      .eq("stripe_payment_intent_id", paymentIntent.id)
-      .maybeSingle();
+      .eq(
+        "stripe_payment_intent_id",
+        paymentIntent.id
+      )
+      .maybeSingle(),
 
-  if (linkedError) {
+    supabaseAdmin
+      .from("checkout_attempts")
+      .select(`
+        id,
+        package_id,
+        booking_id,
+        checkout_mode,
+        stripe_livemode
+      `)
+      .eq(
+        "stripe_payment_intent_id",
+        paymentIntent.id
+      )
+      .maybeSingle(),
+  ]);
+
+  if (
+    singleLinkResult.error ||
+    packageLinkResult.error
+  ) {
     throw new Error(
       "PAYMENT_INTENT_ATTEMPT_LOOKUP_FAILED"
     );
   }
 
+  const linked = singleLinkResult.data;
+
+  const linkedPackage = packageLinkResult.data;
+
+  if (linked && linkedPackage) {
+    throw new Error(
+      "PAYMENT_INTENT_MULTIPLE_SOURCE_CONFLICT"
+    );
+  }
+
+  /*
+   * 1. GT-011 Native pakketaankoop.
+   */
+
+  if (
+    declaresNativePackage ||
+    linkedPackage?.checkout_mode === "paymentsheet"
+  ) {
+    if (
+      !nativePackageAttemptId ||
+      !nativePackageId ||
+      !isUuid(nativePackageAttemptId) ||
+      !isUuid(nativePackageId) ||
+      singleAttemptId ||
+      bookingId ||
+      linked ||
+      channel !== "paymentsheet" ||
+      metadata.gowtrain_booking_type !== "package"
+    ) {
+      throw new Error(
+        "NATIVE_PACKAGE_INTENT_METADATA_INVALID"
+      );
+    }
+
+    if (
+      linkedPackage &&
+      (
+        linkedPackage.id !== nativePackageAttemptId ||
+        linkedPackage.package_id !== nativePackageId ||
+        linkedPackage.booking_id !== null ||
+        linkedPackage.checkout_mode !== "paymentsheet" ||
+        linkedPackage.stripe_livemode !== false
+      )
+    ) {
+      throw new Error(
+        "NATIVE_PACKAGE_INTENT_LINK_CONFLICT"
+      );
+    }
+
+    /*
+     * De activeringsschakelaar voor nieuwe aankopen
+     * wordt hier bewust niet gecontroleerd.
+     *
+     * Een reeds ontvangen betaling moet ook na het
+     * uitschakelen van nieuwe verkopen verwerkt worden.
+     */
+
+    await processNativePackagePayment(
+      paymentIntent,
+      nativePackageAttemptId,
+      nativePackageId
+    );
+
+    return;
+  }
+
+  /*
+   * 2. Websitepakketbetalingen.
+   *
+   * Deze worden via checkout.session-events
+   * bevestigd, niet via de native betaalhelper.
+   */
+
+  const websitePackage =
+    metadata.booking_type === "package" ||
+    Boolean(metadata.package_id) ||
+    Boolean(metadata.gowtrain_checkout_attempt_id) ||
+    Boolean(linkedPackage?.package_id);
+
+  if (websitePackage) {
+    if (
+      singleAttemptId ||
+      linked ||
+      channel === "paymentsheet" ||
+      channel === "embedded"
+    ) {
+      throw new Error(
+        "WEBSITE_PACKAGE_INTENT_CHANNEL_CONFLICT"
+      );
+    }
+
+    if (
+      linkedPackage &&
+      (
+        linkedPackage.booking_id !== null ||
+        linkedPackage.stripe_livemode !== false ||
+        !["hosted", "embedded"].includes(
+          linkedPackage.checkout_mode
+        )
+      )
+    ) {
+      throw new Error(
+        "WEBSITE_PACKAGE_INTENT_CONTEXT_INVALID"
+      );
+    }
+
+    return;
+  }
+
+  /*
+   * 3. Embedded Checkout losse training.
+   */
+
   const embeddedPayment =
     channel === "embedded" ||
     linked?.channel === "embedded";
 
-  /*
-   * 1. Nieuwe Embedded Checkout.
-   *
-   * Niet door de native PaymentSheet-helper laten verwerken.
-   */
-
   if (embeddedPayment) {
     if (
-      !attemptId ||
+      !singleAttemptId ||
       !bookingId ||
-      !isUuid(attemptId) ||
+      !isUuid(singleAttemptId) ||
       !isUuid(bookingId) ||
       channel !== "embedded"
     ) {
@@ -956,7 +1295,7 @@ async function processSucceededPaymentIntent(
     if (
       linked &&
       (
-        linked.id !== attemptId ||
+        linked.id !== singleAttemptId ||
         linked.booking_id !== bookingId ||
         linked.channel !== "embedded"
       )
@@ -966,19 +1305,21 @@ async function processSucceededPaymentIntent(
       );
     }
 
-    const { data: attempt, error: attemptError } =
-      await supabaseAdmin
-        .from("single_lesson_payment_attempts")
-        .select(`
-          id,
-          booking_id,
-          channel,
-          stripe_livemode,
-          stripe_checkout_session_id,
-          stripe_payment_intent_id
-        `)
-        .eq("id", attemptId)
-        .maybeSingle();
+    const {
+      data: attempt,
+      error: attemptError,
+    } = await supabaseAdmin
+      .from("single_lesson_payment_attempts")
+      .select(`
+        id,
+        booking_id,
+        channel,
+        stripe_livemode,
+        stripe_checkout_session_id,
+        stripe_payment_intent_id
+      `)
+      .eq("id", singleAttemptId)
+      .maybeSingle();
 
     if (
       attemptError ||
@@ -998,11 +1339,13 @@ async function processSucceededPaymentIntent(
     }
 
     let sessionId =
-      attempt.stripe_checkout_session_id as string | null;
+      attempt.stripe_checkout_session_id as
+        | string
+        | null;
 
     /*
-     * Herstel wanneer de oorspronkelijke Stripe-sessie
-     * na aanmaak nog niet in Supabase is gekoppeld.
+     * Een ontbrekende Embedded-sessiekoppeling
+     * herstellen via de gekoppelde PaymentIntent.
      */
 
     if (!sessionId) {
@@ -1027,9 +1370,9 @@ async function processSucceededPaymentIntent(
         matchedSession.livemode !== false ||
         matchedSession.metadata
           ?.gowtrain_single_payment_attempt_id !==
-            attemptId ||
-        matchedSession.metadata?.gowtrain_booking_id !==
-          bookingId ||
+            singleAttemptId ||
+        matchedSession.metadata
+          ?.gowtrain_booking_id !== bookingId ||
         matchedSession.metadata
           ?.gowtrain_payment_channel !== "embedded"
       ) {
@@ -1040,11 +1383,6 @@ async function processSucceededPaymentIntent(
 
       sessionId = matchedSession.id;
     }
-
-    /*
-     * De Stripe-sessie moet aantoonbaar bij deze
-     * specifieke PaymentIntent horen.
-     */
 
     const session =
       await stripe.checkout.sessions.retrieve(
@@ -1068,7 +1406,7 @@ async function processSucceededPaymentIntent(
 
     await processEmbeddedPayment(
       sessionId,
-      attemptId,
+      singleAttemptId,
       bookingId,
       true
     );
@@ -1077,7 +1415,7 @@ async function processSucceededPaymentIntent(
   }
 
   /*
-   * 2. Native PaymentSheet.
+   * 4. Native PaymentSheet losse training.
    */
 
   if (
@@ -1089,10 +1427,21 @@ async function processSucceededPaymentIntent(
     );
   }
 
+  if (
+    linkedPackage &&
+    (
+      singleAttemptId ||
+      channel === "paymentsheet"
+    )
+  ) {
+    throw new Error(
+      "SINGLE_PAYMENT_PACKAGE_SOURCE_CONFLICT"
+    );
+  }
+
   /*
-   * Bestaande Checkout- en pakketbetalingen zonder
-   * nieuwe losse betaalregistratie worden via de
-   * checkout.session-events afgehandeld.
+   * Bestaande Checkout-betalingen zonder nieuwe
+   * native registratie houden hun eigen verwerking.
    */
 
   const result = await syncSingleLessonPayment(
@@ -1100,7 +1449,11 @@ async function processSucceededPaymentIntent(
   );
 
   if (!result.handled) {
-    if (attemptId || linked) {
+    if (
+      singleAttemptId ||
+      linked ||
+      channel === "paymentsheet"
+    ) {
       throw new Error(
         "SINGLE_PAYMENT_EVENT_NOT_RECONCILED"
       );
@@ -1110,8 +1463,8 @@ async function processSucceededPaymentIntent(
   }
 
   if (
-    attemptId &&
-    result.attemptId !== attemptId
+    singleAttemptId &&
+    result.attemptId !== singleAttemptId
   ) {
     throw new Error(
       "SINGLE_PAYMENT_EVENT_ATTEMPT_MISMATCH"
@@ -1201,8 +1554,8 @@ export async function POST(
 
   try {
     /*
-     * De oorspronkelijke, ongewijzigde requestbody
-     * gebruiken voor Stripe-handtekeningcontrole.
+     * Uitsluitend de ongewijzigde requestbody gebruiken
+     * voor verificatie van de Stripe-handtekening.
      */
 
     const rawBody = await request.text();
@@ -1244,7 +1597,11 @@ export async function POST(
       }
 
       /*
-       * Native en Embedded PaymentIntents.
+       * GT-011:
+       *
+       * - Native lespakketten.
+       * - Native losse trainingen.
+       * - Embedded losse trainingen.
        */
 
       case "payment_intent.succeeded": {
@@ -1260,7 +1617,7 @@ export async function POST(
       }
 
       /*
-       * Reguliere en vertraagde Checkout-betalingen.
+       * Websitebetalingen.
        */
 
       case "checkout.session.completed":
@@ -1297,12 +1654,9 @@ export async function POST(
         const charge =
           event.data.object as Stripe.Charge;
 
-        /*
-         * Aanvullende verwerking.
-         * Individuele refund-events blijven leidend.
-         */
-
-        for (const refund of charge.refunds?.data ?? []) {
+        for (
+          const refund of charge.refunds?.data ?? []
+        ) {
           await processStripeRefundEvent(refund);
         }
 
@@ -1310,11 +1664,6 @@ export async function POST(
       }
 
       default: {
-        /*
-         * Niet-gebruikte Stripe-events vereisen geen
-         * administratieve wijzigingen.
-         */
-
         break;
       }
     }
@@ -1322,14 +1671,19 @@ export async function POST(
     return jsonResponse({
       received: true,
     });
-  } catch {
+  } catch (error: unknown) {
     /*
-     * Geen volledige Stripe-objecten, persoonsgegevens,
-     * tokens of databasefouten registreren.
+     * Alleen gecontroleerde technische foutcodes loggen.
      *
-     * HTTP 500 maakt een nieuwe Stripe-webhookpoging
-     * mogelijk wanneer verwerking niet bevestigd is.
+     * Geen volledige Stripe-objecten, persoonsgegevens,
+     * betaalreferenties of geheime sleutels loggen.
      */
+
+    const diagnosticCode =
+      error instanceof Error &&
+      /^[A-Z][A-Z0-9_]{2,120}$/.test(error.message)
+        ? error.message
+        : "STRIPE_WEBHOOK_PROCESSING_FAILED";
 
     console.error(
       "Gowtrain Stripe-webhookverwerking niet bevestigd.",
@@ -1337,8 +1691,14 @@ export async function POST(
         revision: WEBHOOK_REVISION,
         eventId: event.id,
         eventType: event.type,
+        code: diagnosticCode,
       }
     );
+
+    /*
+     * Stripe mag een onbevestigde verwerking
+     * later opnieuw aanbieden.
+     */
 
     return jsonResponse(
       {
