@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import AccountDeletionFollowup from "@/components/AccountDeletionFollowup";
+import AccountDeletionClosure from "@/components/AccountDeletionClosure";
 import AccountDeletionQueueRecovery from "@/components/AccountDeletionQueueRecovery";
 import AccountDeletionPostAuthRecovery from "@/components/AccountDeletionPostAuthRecovery";
 import AccountDeletionResume from "@/components/AccountDeletionResume";
@@ -200,7 +201,7 @@ export default function AdminAccountDeletionsPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
 
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState<number>(Date.now);
 
   const listSequence = useRef(0);
   const detailSequence = useRef(0);
@@ -258,9 +259,12 @@ export default function AdminAccountDeletionsPage() {
   }, [page]);
 
   useEffect(() => {
-    void load();
+    const initialLoadTimer = window.setTimeout(() => {
+      void load();
+    }, 0);
 
     return () => {
+      window.clearTimeout(initialLoadTimer);
       listSequence.current += 1;
       detailSequence.current += 1;
     };
@@ -692,6 +696,44 @@ item.execution?.database_cleaned_at &&
   key={item.id}
   requestId={item.id}
 />
+
+                    {/* LIVE-120 / LIVE-122
+                        Administratieve voorvertoning.
+                        Alleen lokaal verwijderde trainers.
+                    */}
+
+                    {item.requester_role === "trainer" &&
+                    item.status === "in_progress" &&
+                    item.queue?.status === "needs_review" &&
+                    item.queue.finished_at &&
+                    item.execution?.database_cleaned_at &&
+                    item.execution.auth_deleted_at &&
+                    item.execution.local_completed_at &&
+                    !item.execution.target_reference_erased_at ? (
+                      item.followup?.assignedToCurrentAdmin ? (
+                        <AccountDeletionClosure
+                          key={`closure-${item.id}-${item.followup.version}-${item.externalTaskCount}`}
+                          requestId={item.id}
+                          expectedExternalCount={item.externalTaskCount}
+                          expectedFollowupVersion={item.followup.version}
+                          onRefresh={() => void load()}
+                        />
+                      ) : (
+                        <div className="border border-white/20 p-4">
+                          <h2 className="font-display text-lg text-[#D6FF3F]">
+                            DEFINITIEVE TRAINERAFRONDING
+                          </h2>
+
+                          <p className="mt-2 text-sm leading-relaxed text-[#B9BEC2]">
+                            Neem dit verzoek eerst in behandeling
+                            via de bestaande beheeropvolging.
+                            Vernieuw daarna het verwijderoverzicht
+                            om de administratieve controle te openen.
+                          </p>
+                        </div>
+                      )
+                    ) : null}
+
 <div>
                           <h2 className="font-display text-lg">
                             VASTGELEGDE DIAGNOSTIEK
