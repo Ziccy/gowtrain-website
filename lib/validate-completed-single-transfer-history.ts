@@ -180,7 +180,10 @@ export function validateCompletedSingleTransferHistory(
       attempt.trainer_id !== trainerId ||
       attempt.slot_id !== slotId ||
       attempt.player_matches_booking !== true ||
-      attempt.channel !== "paymentsheet" ||
+      (
+        attempt.channel !== "paymentsheet" &&
+        attempt.channel !== "embedded"
+      ) ||
       attempt.status !== "succeeded" ||
       attempt.amount_cents !== total ||
       attempt.currency !== "eur" ||
@@ -190,13 +193,53 @@ export function validateCompletedSingleTransferHistory(
       attempt.stripe_payment_intent_id !== paymentIntentId ||
       attempt.stripe_charge_id !== sourceChargeId ||
       booking.stripe_charge_id !== sourceChargeId ||
-      attempt.stripe_checkout_session_id !== null ||
-      booking.stripe_checkout_session_id !== null ||
       attempt.review_code !== null ||
       attempt.stripe_idempotency_key !==
         `gowtrain-single-payment/${attemptId}`
     ) {
       throw new Error("TRANSFER_SINGLE_HISTORY_ATTEMPT_MISMATCH");
+    }
+
+    /*
+     * LIVE-009 / LIVE-089
+     *
+     * PaymentSheet: geen Checkout Session.
+     * Embedded: identieke geldige Checkout Session
+     * op betaalpoging en boeking verplicht.
+     */
+    if (attempt.channel === "paymentsheet") {
+      if (
+        attempt.stripe_checkout_session_id !== null ||
+        booking.stripe_checkout_session_id !== null
+      ) {
+        throw new Error(
+          "TRANSFER_SINGLE_HISTORY_NATIVE_SESSION_INVALID",
+        );
+      }
+    } else if (attempt.channel === "embedded") {
+      const attemptSessionId =
+        attempt.stripe_checkout_session_id;
+
+      const bookingSessionId =
+        booking.stripe_checkout_session_id;
+
+      if (
+        typeof attemptSessionId !== "string" ||
+        typeof bookingSessionId !== "string" ||
+        attemptSessionId.length > 255 ||
+        !/^cs_test_[A-Za-z0-9]+$/.test(
+          attemptSessionId,
+        ) ||
+        attemptSessionId !== bookingSessionId
+      ) {
+        throw new Error(
+          "TRANSFER_SINGLE_HISTORY_EMBEDDED_INVALID",
+        );
+      }
+    } else {
+      throw new Error(
+        "TRANSFER_SINGLE_HISTORY_CHANNEL_UNSUPPORTED",
+      );
     }
 
     if (!sameTimestamp(attempt.starts_at, booking.original_starts_at)) {

@@ -187,6 +187,41 @@ export async function inspectSandboxSingleTransferSource(
       checkoutSessionId: null,
       storedChargeId: context.stored_charge_id,
     };
+  } else if (context.payment_channel === "embedded") {
+    /*
+     * LIVE-009 / LIVE-089
+     *
+     * Nieuwe Embedded Checkout voor losse trainingen.
+     * Geen terugval op de historische Checkout-route.
+     */
+    if (
+      !isUuid(context.payment_attempt_id) ||
+      typeof context.checkout_session_id !== "string" ||
+      context.checkout_session_id.length > 255 ||
+      !/^cs_test_[A-Za-z0-9]+$/.test(
+        context.checkout_session_id,
+      ) ||
+      typeof context.stored_charge_id !== "string" ||
+      !/^(ch|py)_[A-Za-z0-9]+$/.test(
+        context.stored_charge_id,
+      )
+    ) {
+      throw new Error(
+        "TRANSFER_SINGLE_SOURCE_EMBEDDED_DATABASE_INVALID",
+      );
+    }
+
+    expected = {
+      ...common,
+
+      paymentChannel: "embedded",
+
+      paymentAttemptId: context.payment_attempt_id,
+
+      checkoutSessionId: context.checkout_session_id,
+
+      storedChargeId: context.stored_charge_id,
+    };
   } else if (context.payment_channel === "legacy_checkout") {
     if (
       context.payment_attempt_id !== null ||

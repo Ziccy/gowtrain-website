@@ -27,13 +27,22 @@ export type ExpectedSandboxSingleTransferSource =
       checkoutSessionId: null;
       paymentAttemptId: string;
       storedChargeId: string;
+    })
+  | (CommonExpectedSource & {
+      paymentChannel: "embedded";
+      checkoutSessionId: string;
+      paymentAttemptId: string;
+      storedChargeId: string;
     });
 
 export type VerifiedSandboxSingleTransferSource = {
   sourceKind: "single_lesson";
   bookingId: string;
   trainerId: string;
-  paymentChannel: "legacy_checkout" | "paymentsheet";
+  paymentChannel:
+    | "legacy_checkout"
+    | "paymentsheet"
+    | "embedded";
   paymentAttemptId: string | null;
   checkoutSessionId: string | null;
   paymentIntentId: string;
@@ -135,6 +144,29 @@ function validateExpected(
     return;
   }
 
+  /*
+   * LIVE-009 / LIVE-089
+   * Embedded Checkout heeft zowel een eigen
+   * betaalpoging als een gekoppelde Checkout Session.
+   */
+  if (expected.paymentChannel === "embedded") {
+    if (
+      typeof expected.checkoutSessionId !== "string" ||
+      expected.checkoutSessionId.length > 255 ||
+      !/^cs_test_[A-Za-z0-9]+$/.test(
+        expected.checkoutSessionId,
+      ) ||
+      !isUuid(expected.paymentAttemptId) ||
+      !isChargeId(expected.storedChargeId)
+    ) {
+      throw new Error(
+        "TRANSFER_SINGLE_SOURCE_EMBEDDED_CONTEXT_INVALID",
+      );
+    }
+
+    return;
+  }
+
   if (
     expected.paymentChannel !== "paymentsheet" ||
     expected.checkoutSessionId !== null ||
@@ -156,6 +188,47 @@ function validateMetadata(
     metadata.gowtrain_funds_flow !== "separate_transfers_v1"
   ) {
     throw new Error("TRANSFER_SINGLE_SOURCE_METADATA_MISMATCH");
+  }
+
+  /*
+   * Nieuwe Embedded Checkout.
+   * Exact dezelfde metadata als de vastgelegde
+   * betaalvoorbereiding en betalingsbevestiging.
+   */
+  if (expected.paymentChannel === "embedded") {
+    const required = {
+      gowtrain_single_payment_attempt_id:
+        expected.paymentAttemptId,
+
+      gowtrain_booking_id:
+        expected.bookingId,
+
+      gowtrain_trainer_id:
+        expected.trainerId,
+
+      gowtrain_funds_flow:
+        "separate_transfers_v1",
+
+      gowtrain_payment_channel:
+        "embedded",
+
+      booking_type:
+        "single_slot",
+    };
+
+    if (
+      Object.keys(metadata).length !==
+        Object.keys(required).length ||
+      Object.entries(required).some(
+        ([key, value]) => metadata[key] !== value,
+      )
+    ) {
+      throw new Error(
+        "TRANSFER_SINGLE_SOURCE_EMBEDDED_METADATA_MISMATCH",
+      );
+    }
+
+    return;
   }
 
   if (expected.paymentChannel === "paymentsheet") {
@@ -189,6 +262,9 @@ function validateMetadata(
     "gowtrain_payment_channel" in metadata ||
     "gowtrain_checkout_attempt_id" in metadata ||
     "gowtrain_package_purchase_id" in metadata ||
+    "gowtrain_package_payment_attempt_id" in metadata ||
+    "gowtrain_package_id" in metadata ||
+    "gowtrain_booking_type" in metadata ||
     "package_id" in metadata ||
     (
       "booking_type" in metadata &&
@@ -229,10 +305,31 @@ export async function verifySandboxSingleTransferSource(
 
   const checkedAt = new Date().toISOString();
 
-  if (expected.paymentChannel === "legacy_checkout") {
+  /*
+   * Legacy en nieuwe Embedded-betalingen vereisen
+   * een rechtstreeks gecontroleerde Checkout Session.
+   *
+   * Native PaymentSheet heeft geen Checkout Session.
+   */
+  if (
+    expected.paymentChannel === "legacy_checkout" ||
+    expected.paymentChannel === "embedded"
+  ) {
     const session = await stripe.checkout.sessions.retrieve(
       expected.checkoutSessionId,
     );
+
+    if (
+      expected.paymentChannel === "embedded" &&
+      (
+        session.object !== "checkout.session" ||
+        session.ui_mode !== "embedded_page"
+      )
+    ) {
+      throw new Error(
+        "TRANSFER_SINGLE_SOURCE_EMBEDDED_SESSION_INVALID",
+      );
+    }
 
     if (
       session.id !== expected.checkoutSessionId ||
@@ -262,7 +359,10 @@ export async function verifySandboxSingleTransferSource(
     intent.amount !== expected.totalAmountCents ||
     intent.amount_received !== expected.totalAmountCents ||
     intent.amount_capturable !== 0 ||
-    intent.capture_method !== "automatic"
+    (
+      intent.capture_method !== "automatic" &&
+      intent.capture_method !== "automatic_async"
+    )
   ) {
     throw new Error("TRANSFER_SINGLE_SOURCE_PAYMENT_MISMATCH");
   }
