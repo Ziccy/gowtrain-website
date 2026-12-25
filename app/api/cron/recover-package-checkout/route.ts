@@ -26,7 +26,7 @@ const WORKER_REVISION =
   "package-checkout-recovery-v2";
 
 const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const SESSION_PATTERN =
   /^cs_test_[A-Za-z0-9]+$/;
