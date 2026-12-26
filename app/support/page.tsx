@@ -223,9 +223,9 @@ export default function SupportPage() {
 
                 <a
                   href="#contactformulier"
-                  className="mt-6 inline-flex min-h-11 items-center justify-center gap-3 bg-[#D6FF3F] px-5 py-3 font-display text-base text-[#14171A] transition hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+                  className="mt-6 mb-4 inline-flex min-h-14 w-full items-center justify-center gap-3 bg-[#D6FF3F] px-6 py-4 text-center font-display text-lg !text-[#14171A] transition hover:bg-white hover:!text-[#14171A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white sm:w-auto"
                 >
-                  NAAR HET AANVRAAGFORMULIER
+                  VERWIJDERVERZOEK AANVRAGEN
                   <span aria-hidden="true">↑</span>
                 </a>
 
