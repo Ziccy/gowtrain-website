@@ -2,19 +2,28 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 
-const lastUpdated = "27 september 2026";
+import {
+  legalPublication,
+  organisationDetailsComplete,
+} from "@/lib/organisation";
 
 /*
- * Pas op false zetten na controle van de daadwerkelijke
- * browseropslag en externe scripts op de gedeployde website,
- * waaronder Stripe Embedded Checkout.
+ * GOWTRAIN - LIVE-125-C
+ *
+ * Definitieve publicatie na controle van de werkelijk
+ * gebruikte opslagtechnieken en externe scripts.
  */
-const isDraft = true;
+
+const lastUpdated = "26 december 2026";
+
+const isDraft =
+  !organisationDetailsComplete ||
+  !legalPublication.cookiesApproved;
 
 const storageItems = [
   {
     name: "Ingelogde sessie",
-    provider: "Gowtrain / Supabase",
+    provider: "GowTrain / Supabase",
     technology: "Lokale browseropslag (localStorage)",
     purpose:
       "Je ingelogde sessie bewaren en vernieuwen, zodat je accountfuncties kunt gebruiken.",
@@ -23,7 +32,7 @@ const storageItems = [
   },
   {
     name: "Themavoorkeur",
-    provider: "Gowtrain / next-themes",
+    provider: "GowTrain / next-themes",
     technology: "Lokale browseropslag (localStorage)",
     purpose:
       "Je gekozen lichte of donkere weergave onthouden.",
@@ -69,7 +78,7 @@ export default function CookiesPage() {
 
             <p className="mt-7 max-w-3xl text-lg leading-relaxed text-[#D7D9DA] sm:text-xl">
               Hier lees je welke cookies en vergelijkbare
-              opslagtechnieken bij het gebruik van Gowtrain
+              opslagtechnieken bij het gebruik van GowTrain
               een rol spelen, waarvoor ze dienen en hoe je
               opgeslagen gegevens kunt beheren.
             </p>
@@ -263,11 +272,13 @@ export default function CookiesPage() {
                   </h2>
 
                   <p className="mt-5 leading-relaxed text-[#D7D9DA]">
-                    In de gecontroleerde huidige
-                    applicatiecode is geen afzonderlijke
-                    analytics- of marketingtrackingintegratie
-                    aangetroffen. Vercel Web Analytics en
-                    Speed Insights staan uit.
+                    In de gecontroleerde applicatiecode is geen
+                    afzonderlijke integratie voor
+                    advertentietracking of marketinganalyse
+                    aangetroffen. De definitieve instellingen
+                    van de gebruikte hosting- en
+                    betaaldiensten worden afzonderlijk
+                    gecontroleerd.
                   </p>
 
                   <p className="mt-4 leading-relaxed text-[#D7D9DA]">
@@ -309,7 +320,7 @@ export default function CookiesPage() {
                   </p>
 
                   <p className="mt-4 leading-relaxed text-[#D7D9DA]">
-                    Het bezoeken van Gowtrain, verder
+                    Het bezoeken van GowTrain, verder
                     navigeren of lezen van dit beleid is
                     geen toestemming voor niet-noodzakelijke
                     tracking. Voor eventuele
@@ -368,35 +379,160 @@ export default function CookiesPage() {
                   </h2>
 
                   <p className="mt-5 leading-relaxed text-[#D7D9DA]">
-                    De mobiele app gebruikt voor bepaalde
-                    functies apparaatopslag in plaats van
-                    gewone browsercookies. Voorbeelden zijn
-                    je themavoorkeur en bewaarde statusbewijzen
-                    voor accountverwijdering. De gebruikte
-                    opslag verschilt per functie en platform.
+                    De GowTrain-app gebruikt voor bepaalde
+                    functies lokale apparaatopslag in plaats
+                    van gewone browsercookies. De gebruikte
+                    techniek en bewaartermijn verschillen
+                    per functie en apparaatplatform.
                   </p>
 
-                  <p className="mt-4 leading-relaxed text-[#D7D9DA]">
-                    Een statusbewijs voor accountverwijdering
-                    kan bewust bewaard blijven nadat je
-                    uitlogt, zodat je een lopend verzoek
-                    nog kunt volgen. Het wissen van
-                    appgegevens kan die toegang verloren
-                    laten gaan.
+                  <div className="mt-6 space-y-5">
+                    <article className="border border-white/25 p-5">
+                      <h3 className="font-display text-xl text-[#D6FF3F]">
+                        INLOGGEN EN ACCOUNTGEBRUIK
+                      </h3>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        De app kan sessiegegevens op je apparaat
+                        bewaren zodat je ingelogd kunt blijven en
+                        je accountfuncties kunt gebruiken. Bij
+                        uitloggen wordt de betreffende lokale
+                        sessie volgens de gebruikte
+                        authenticatieprocedure opgeruimd.
+                      </p>
+                    </article>
+
+                    <article className="border border-white/25 p-5">
+                      <h3 className="font-display text-xl text-[#D6FF3F]">
+                        TAAL EN WEERGAVE
+                      </h3>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        De app kan je voorkeur voor Nederlands
+                        of Engels en de lichte of donkere
+                        weergave onthouden. Deze voorkeuren
+                        worden gebruikt om de app volgens
+                        jouw instellingen te tonen.
+                      </p>
+                    </article>
+
+                    <article className="border border-white/25 p-5">
+                      <h3 className="font-display text-xl text-[#D6FF3F]">
+                        ACCOUNTVERWIJDERING
+                      </h3>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        Een statusbewijs voor accountverwijdering
+                        kan op je apparaat bewaard blijven nadat
+                        je bent uitgelogd. Daarmee kun je de
+                        beperkte voortgang van een lopend
+                        verwijderverzoek bekijken.
+                      </p>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        Een nieuw statusbewijs is in beginsel
+                        90 dagen geldig. Het verwijderen van
+                        lokale appgegevens of het wisselen van
+                        apparaat kan de toegang tot dit bewijs
+                        verloren laten gaan.
+                      </p>
+                    </article>
+
+                    <article className="border border-white/25 p-5">
+                      <h3 className="font-display text-xl text-[#D6FF3F]">
+                        PUSHNOTIFICATIES
+                      </h3>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        Voor pushnotificaties kan een technische
+                        toestelregistratie worden gebruikt.
+                        Hiermee kunnen we berichten over
+                        trainingen, boekingen, annuleringen,
+                        chatberichten en herinneringen
+                        afleveren.
+                      </p>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        Je kunt notificaties beheren via de
+                        beschikbare voorkeuren in de app en
+                        via de instellingen van Android of iOS.
+                        Het uitschakelen van apparaatmeldingen
+                        verwijdert niet automatisch alle eerdere
+                        technische afleveringsregistraties.
+                      </p>
+                    </article>
+
+                    <article className="border border-white/25 p-5">
+                      <h3 className="font-display text-xl text-[#D6FF3F]">
+                        LOCATIE EN PROFIELFOTO
+                      </h3>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        Voor het zoeken van trainers in je
+                        omgeving kan de app toegang vragen tot
+                        je actuele locatie tijdens gebruik.
+                        Trainers kunnen een foto selecteren
+                        voor hun trainerprofiel.
+                      </p>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        Apparaatmachtigingen zijn geen
+                        browsercookies. Je kunt de beschikbare
+                        machtigingen via de instellingen van
+                        je telefoon beheren.
+                      </p>
+                    </article>
+
+                    <article className="border border-white/25 p-5">
+                      <h3 className="font-display text-xl text-[#D6FF3F]">
+                        MOBIELE BETALINGEN
+                      </h3>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        De mobiele app gebruikt Stripe
+                        PaymentSheet voor het aanbieden van
+                        betalingen. Dit is een andere technische
+                        betaalomgeving dan het ingesloten
+                        betaalscherm op de website.
+                      </p>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        Voor betaling, verificatie,
+                        fraudepreventie en beveiliging kan
+                        Stripe technische apparaat- en
+                        betaalgegevens verwerken.
+                      </p>
+
+                      <p className="mt-3 text-sm leading-relaxed text-[#B9BEC2]">
+                        Open je vanuit de app een browser,
+                        betaalpagina of bancaire omgeving,
+                        dan kunnen daarnaast de
+                        opslagtechnieken van die omgeving
+                        van toepassing zijn.
+                      </p>
+                    </article>
+                  </div>
+
+                  <p className="mt-6 leading-relaxed text-[#D7D9DA]">
+                    Het verwijderen van de app of de lokale
+                    apparaatopslag verwijdert niet automatisch
+                    je GowTrain-account, boekingen of
+                    persoonsgegevens op onze systemen.
                   </p>
 
-                  <p className="mt-4 leading-relaxed text-[#D7D9DA]">
-                    Open je vanuit de app een website of
-                    externe betaalpagina, dan gelden
-                    daarnaast de opslagtechnieken van die
-                    webomgeving. Appopslag en browseropslag
-                    zijn niet altijd dezelfde gegevens.
+                  <p className="mt-5 text-sm">
+                    <Link
+                      href="/support#account-verwijderen"
+                      className="text-[#D6FF3F] underline underline-offset-4 hover:text-white"
+                    >
+                      Lees hoe je je account kunt verwijderen
+                    </Link>
                   </p>
                 </section>
 
                 <section>
                   <p className="font-display text-lg text-[#FF4B3E]">
-                    08 / ZELF BEHEREN
+08 / ZELF BEHEREN
                   </p>
 
                   <h2 className="mt-3 font-display text-3xl leading-tight text-[#D6FF3F] sm:text-4xl">
@@ -419,7 +555,7 @@ export default function CookiesPage() {
                     meer kunnen gebruiken. Het verwijderen
                     van gegevens op je apparaat verwijdert
                     niet automatisch je account, boekingen
-                    of gegevens bij Gowtrain en zijn
+                    of gegevens bij GowTrain en zijn
                     dienstverleners.
                   </p>
 
@@ -505,7 +641,7 @@ export default function CookiesPage() {
         </div>
       </section>
 
-      <SiteFooter />
+      <SiteFooter showAppBadges={false} />
     </main>
   );
 }

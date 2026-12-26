@@ -13,100 +13,224 @@ export default function SiteHeader() {
   const [userRole, setUserRole] = useState<"player" | "trainer" | "admin" | null>(null);
   const [userName, setUserName] = useState<string | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
+  const [sessionError, setSessionError] = useState("");
+  const [signedIn, setSignedIn] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const logoutBusyRef = useRef(false);
 
-  // Sluit dropdown als er buiten geklikt wordt
   useEffect(() => {
+    if (!loginMenuOpen) return;
+
     function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(event.target as Node)
+      ) {
         setLoginMenuOpen(false);
       }
     }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setLoginMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    }
+
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+    document.addEventListener("keydown", handleEscape);
 
-  // Check Supabase Inlogstatus
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [loginMenuOpen]);
+
   useEffect(() => {
-    void checkUserSession();
+    let active = true;
+    let generation = 0;
+    let pending: number | undefined;
+    let currentUserId: string | null = null;
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        if (!session) {
+    async function loadHeaderProfile(
+      userId: string,
+      request: number
+    ): Promise<void> {
+      const isCurrent = () =>
+        active && request === generation;
+
+      try {
+        const { data: profile, error: profileError } =
+          await supabase
+            .from("profiles")
+            .select("full_name, role")
+            .eq("id", userId)
+            .maybeSingle();
+
+        if (!isCurrent()) return;
+
+        if (profileError) {
+          throw new Error("Profiel niet beschikbaar.");
+        }
+
+        if (profile) {
+          const role = profile.role;
+
+          if (
+            role !== "admin" &&
+            role !== "trainer" &&
+            role !== "player"
+          ) {
+            throw new Error("Accountrol niet beschikbaar.");
+          }
+
+          setUserRole(role);
+
+          setUserName(
+            profile.full_name?.trim().split(/\s+/)[0] || null
+          );
+
+          return;
+        }
+
+        // Bestaande fallback uitsluitend bij ontbrekend profiel.
+        const { data: trainer, error: trainerError } =
+          await supabase
+            .from("trainers")
+            .select("name")
+            .eq("user_id", userId)
+            .maybeSingle();
+
+        if (!isCurrent()) return;
+
+        if (trainerError) {
+          throw new Error("Trainerprofiel niet beschikbaar.");
+        }
+
+        if (trainer) {
+          setUserRole("trainer");
+          setUserName(
+            trainer.name?.trim().split(/\s+/)[0] || null
+          );
+        } else {
+          setUserRole("player");
+          setUserName(null);
+        }
+      } catch {
+        if (!isCurrent()) return;
+
+        setUserRole(null);
+        setUserName(null);
+
+        setSessionError(
+          "Je accountgegevens konden niet worden geladen. Vernieuw de pagina."
+        );
+      } finally {
+        if (isCurrent()) {
+          setLoadingSession(false);
+        }
+      }
+    }
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        if (!active) return;
+
+        const userId = session?.user?.id ?? null;
+
+        if (
+          event === "TOKEN_REFRESHED" &&
+          userId &&
+          userId === currentUserId
+        ) {
+          return;
+        }
+
+        const request = ++generation;
+
+        if (pending !== undefined) {
+          window.clearTimeout(pending);
+          pending = undefined;
+        }
+
+        const changedUser = currentUserId !== userId;
+        currentUserId = userId;
+
+        setSessionError("");
+
+        if (!userId) {
+          setSignedIn(false);
           setUserRole(null);
           setUserName(null);
           setLoadingSession(false);
-        } else {
-          void checkUserSession();
+          return;
         }
+
+        setSignedIn(true);
+
+        if (changedUser) {
+          setUserRole(null);
+          setUserName(null);
+          setLoadingSession(true);
+        }
+
+        // Profielaanvraag buiten de Supabase-authcallback.
+        pending = window.setTimeout(() => {
+          pending = undefined;
+
+          if (active && request === generation) {
+            void loadHeaderProfile(userId, request);
+          }
+        }, 0);
       }
     );
 
     return () => {
-      authListener.subscription.unsubscribe();
+      active = false;
+      generation += 1;
+
+      if (pending !== undefined) {
+        window.clearTimeout(pending);
+      }
+
+      subscription.unsubscribe();
     };
   }, []);
 
-  async function checkUserSession() {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
+  async function handleLogout(): Promise<void> {
+    if (logoutBusyRef.current) return;
 
-      if (!session?.user) {
-        setUserRole(null);
-        setUserName(null);
-        setLoadingSession(false);
+    logoutBusyRef.current = true;
+    setLoggingOut(true);
+    setSessionError("");
+    setLoginMenuOpen(false);
+
+    try {
+      const { error } = await supabase.auth.signOut();
+
+      if (error) {
+        setSessionError(
+          "Uitloggen is niet gelukt. Probeer het opnieuw."
+        );
+
         return;
       }
 
-      // 1. Check profiel rol (admin, trainer of speler)
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("full_name, role")
-        .eq("id", session.user.id)
-        .maybeSingle();
-
-      if (profile) {
-        if (profile.role === "admin") {
-          setUserRole("admin");
-        } else if (profile.role === "trainer") {
-          setUserRole("trainer");
-        } else {
-          setUserRole("player");
-        }
-
-        if (profile.full_name) {
-          setUserName(profile.full_name.trim().split(" ")[0]);
-        }
-      } else {
-        // Fallback: Check of gebruiker voorkomt in 'trainers' tabel
-        const { data: trainer } = await supabase
-          .from("trainers")
-          .select("name")
-          .eq("user_id", session.user.id)
-          .maybeSingle();
-
-        if (trainer) {
-          setUserRole("trainer");
-          setUserName(trainer.name.trim().split(" ")[0]);
-        } else {
-          setUserRole("player");
-        }
-      }
+      router.replace("/");
+      router.refresh();
     } catch {
-      setUserRole(null);
+      setSessionError(
+        "Uitloggen is niet gelukt. Controleer je verbinding."
+      );
     } finally {
-      setLoadingSession(false);
+      logoutBusyRef.current = false;
+      setLoggingOut(false);
     }
-  }
-
-  async function handleLogout() {
-    setLoginMenuOpen(false);
-    await supabase.auth.signOut();
-    setUserRole(null);
-    setUserName(null);
-    router.replace("/");
-    router.refresh();
   }
 
   return (
@@ -162,6 +286,7 @@ export default function SiteHeader() {
                     <span className="text-[#8A8F94]">|</span>
                     <button
                       type="button"
+                      disabled={loggingOut}
                       onClick={() => void handleLogout()}
                       className="font-display text-sm text-[#D7D9DA] transition hover:text-[#FF4B3E]"
                     >
@@ -181,6 +306,7 @@ export default function SiteHeader() {
                     <span className="text-[#8A8F94]">|</span>
                     <button
                       type="button"
+                      disabled={loggingOut}
                       onClick={() => void handleLogout()}
                       className="font-display text-sm text-[#D7D9DA] transition hover:text-[#FF4B3E]"
                     >
@@ -200,6 +326,7 @@ export default function SiteHeader() {
                     <span className="text-[#8A8F94]">|</span>
                     <button
                       type="button"
+                      disabled={loggingOut}
                       onClick={() => void handleLogout()}
                       className="font-display text-sm text-[#D7D9DA] transition hover:text-[#FF4B3E]"
                     >
@@ -208,7 +335,18 @@ export default function SiteHeader() {
                   </>
                 )}
 
-                {!userRole && (
+                {signedIn && !userRole && (
+                  <button
+                    type="button"
+                    disabled={loggingOut}
+                    onClick={() => void handleLogout()}
+                    className="font-display text-sm text-[#D7D9DA] hover:text-[#FF4B3E] disabled:opacity-50"
+                  >
+                    UITLOGGEN
+                  </button>
+                )}
+
+                {!signedIn && (
                   <>
                     <Link
                       href="/speler-login"
@@ -232,15 +370,90 @@ export default function SiteHeader() {
           {/* MOBIEL / TABLET DROPDOWN MENU */}
           <div className="relative lg:hidden" ref={dropdownRef}>
             <button
+              ref={menuButtonRef}
               type="button"
-              onClick={() => setLoginMenuOpen(!loginMenuOpen)}
-              className="border border-white/30 bg-[#14171A] px-3 py-2 font-display text-xs text-white transition hover:border-[#D6FF3F] hover:text-[#D6FF3F]"
+              aria-expanded={loginMenuOpen}
+              aria-controls={loginMenuOpen ? "gowtrain-mobile-menu" : undefined}
+              aria-label={loginMenuOpen ? "Menu sluiten" : "Menu openen"}
+              onClick={() => setLoginMenuOpen((open) => !open)}
+              className="inline-flex max-w-[8.5rem] items-center gap-1 border border-white/30 bg-[#14171A] px-3 py-2 font-display text-xs text-white transition hover:border-[#D6FF3F] hover:text-[#D6FF3F] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D6FF3F]"
             >
-              {userRole ? `HÉ, ${userName?.toUpperCase() || "ACCOUNT"} ▾` : "INLOGGEN ▾"}
+              <span className="truncate">
+                {signedIn && userName
+                  ? userName.toUpperCase()
+                  : "MENU"}
+              </span>
+              <span aria-hidden="true">
+                {loginMenuOpen ? "▲" : "▼"}
+              </span>
             </button>
 
             {loginMenuOpen && (
-              <div className="absolute right-0 mt-2 w-48 border-2 border-white bg-[#14171A] p-2 shadow-[6px_6px_0_0_#FF4B3E]">
+              <div
+                id="gowtrain-mobile-menu"
+                className="absolute right-0 z-50 mt-2 max-h-[75vh] w-56 max-w-[calc(100vw-2.5rem)] overflow-y-auto border-2 border-white bg-[#14171A] p-2 shadow-[6px_6px_0_0_#FF4B3E]"
+              >
+                <nav
+                  aria-label="Mobiele navigatie"
+                  className="mb-2 border-b border-white/20 pb-2"
+                >
+                  <Link
+                    href="/trainers"
+                    onClick={() => setLoginMenuOpen(false)}
+                    className="block px-3 py-3 font-display text-sm text-[#D6FF3F] hover:bg-[#D6FF3F] hover:!text-[#14171A]"
+                  >
+                    AANBOD
+                  </Link>
+
+                  <Link
+                    href="/#spelers"
+                    onClick={() => setLoginMenuOpen(false)}
+                    className="block px-3 py-3 font-display text-sm text-white hover:bg-white hover:!text-[#14171A]"
+                  >
+                    SPELERS
+                  </Link>
+
+                  <Link
+                    href="/#trainers"
+                    onClick={() => setLoginMenuOpen(false)}
+                    className="block px-3 py-3 font-display text-sm text-white hover:bg-white hover:!text-[#14171A]"
+                  >
+                    TRAINERS
+                  </Link>
+
+                  <Link
+                    href="/#over-gowtrain"
+                    onClick={() => setLoginMenuOpen(false)}
+                    className="block px-3 py-3 font-display text-sm text-white hover:bg-white hover:!text-[#14171A]"
+                  >
+                    OVER GOWTRAIN
+                  </Link>
+
+                  <Link
+                    href="/faq"
+                    onClick={() => setLoginMenuOpen(false)}
+                    className="block px-3 py-3 font-display text-sm text-white hover:bg-white hover:!text-[#14171A]"
+                  >
+                    FAQ
+                  </Link>
+
+                  <Link
+                    href="/support"
+                    onClick={() => setLoginMenuOpen(false)}
+                    className="block px-3 py-3 font-display text-sm text-white hover:bg-white hover:!text-[#14171A]"
+                  >
+                    CONTACT
+                  </Link>
+                </nav>
+
+                {loadingSession && (
+                  <p
+                    role="status"
+                    className="px-3 py-2 text-xs text-[#B9BEC2]"
+                  >
+                    Account laden...
+                  </p>
+                )}
                 {userRole === "admin" && (
                   <>
                     <Link
@@ -252,6 +465,7 @@ export default function SiteHeader() {
                     </Link>
                     <button
                       type="button"
+                      disabled={loggingOut}
                       onClick={() => void handleLogout()}
                       className="w-full text-left px-3 py-2 font-display text-sm text-white hover:bg-white hover:!text-[#14171A]"
                     >
@@ -271,6 +485,7 @@ export default function SiteHeader() {
                     </Link>
                     <button
                       type="button"
+                      disabled={loggingOut}
                       onClick={() => void handleLogout()}
                       className="w-full text-left px-3 py-2 font-display text-sm text-[#FF4B3E] hover:bg-[#FF4B3E] hover:!text-white"
                     >
@@ -290,6 +505,7 @@ export default function SiteHeader() {
                     </Link>
                     <button
                       type="button"
+                      disabled={loggingOut}
                       onClick={() => void handleLogout()}
                       className="w-full text-left px-3 py-2 font-display text-sm text-[#FF4B3E] hover:bg-[#FF4B3E] hover:!text-white"
                     >
@@ -298,7 +514,18 @@ export default function SiteHeader() {
                   </>
                 )}
 
-                {!userRole && (
+                {!loadingSession && signedIn && !userRole && (
+                  <button
+                    type="button"
+                    disabled={loggingOut}
+                    onClick={() => void handleLogout()}
+                    className="w-full px-3 py-3 text-left font-display text-sm text-[#FF4B3E] disabled:opacity-50"
+                  >
+                    UITLOGGEN
+                  </button>
+                )}
+
+                {!loadingSession && !signedIn && (
                   <>
                     <Link
                       href="/speler-login"
@@ -332,6 +559,14 @@ export default function SiteHeader() {
         </div>
 
       </div>
+      {sessionError && (
+        <div
+          role="alert"
+          className="border-t border-[#FF4B3E] bg-[#191D21] px-5 py-3 text-center text-sm text-white"
+        >
+          {sessionError}
+        </div>
+      )}
     </header>
   );
 }

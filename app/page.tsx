@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import { supabase } from "@/lib/supabase-browser";
 
 type ShowcaseItem = {
   id: string;
+  startsAt: string;
   type: "slot" | "package";
   trainerId: string;
   trainerName: string;
@@ -21,6 +23,42 @@ type ShowcaseItem = {
   priceLabel: string;
   subPriceLabel?: string;
   href: string;
+};
+
+type ShowcaseTrainer = {
+  id: string;
+  name: string;
+  initials: string | null;
+  rating: number | null;
+  image_url: string | null;
+  focus: string | null;
+};
+
+type ShowcaseVenue = {
+  name: string;
+  city: string;
+};
+
+type ShowcaseSlot = {
+  id: string;
+  starts_at: string;
+  ends_at: string;
+  sport: string;
+  price_cents: number;
+  booking_deadline_hours: number;
+  trainer: ShowcaseTrainer | null;
+  venue: ShowcaseVenue | null;
+};
+
+type ShowcasePackage = {
+  id: string;
+  title: string;
+  sport: string;
+  lesson_count: number;
+  starts_at: string;
+  price_cents: number;
+  trainer: ShowcaseTrainer | null;
+  venue: ShowcaseVenue | null;
 };
 
 const steps = [
@@ -42,14 +80,15 @@ const steps = [
 ];
 
 const trainerBenefits = [
-  "Direct zichtbaar voor actieve spelers in jouw regio.",
+  "Na goedkeuring zichtbaar voor spelers in jouw regio.",
   "Geen WhatsApp-chaos meer: lessen en betalingen via de app.",
-  "Geen maandelijkse kosten, slechts 5% commissie per boeking.",
+  "Geen maandelijkse kosten. Standaard 5% commissie per boeking.",
   "Volledige controle over je eigen agenda en uurtarief.",
 ];
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -61,13 +100,19 @@ function formatDate(value: string): string {
 
 function formatTime(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(value));
 }
 
 function formatEuro(cents: number): string {
-  return `€${Math.round(cents / 100)}`;
+  return new Intl.NumberFormat("nl-NL", {
+    style: "currency",
+    currency: "EUR",
+    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(cents / 100);
 }
 
 export default function Home() {
@@ -77,6 +122,7 @@ export default function Home() {
 
   const [showcaseItems, setShowcaseItems] = useState<ShowcaseItem[]>([]);
   const [loadingShowcase, setLoadingShowcase] = useState<boolean>(true);
+  const [showcaseError, setShowcaseError] = useState(false);
 
   // CARROUSEL REF & SCROLL FUNCTIE
   const carouselRef = useRef<HTMLDivElement | null>(null);
@@ -96,11 +142,12 @@ export default function Home() {
 
   async function loadDynamicShowcase(): Promise<void> {
     setLoadingShowcase(true);
+    setShowcaseError(false);
     const items: ShowcaseItem[] = [];
 
     try {
       // 1. Losse tijdsloten ophalen uit Supabase
-      const { data: slotData } = await supabase
+      const { data: slotData, error: slotError } = await supabase
         .from("availability_slots")
         .select(
           `
@@ -109,7 +156,8 @@ export default function Home() {
             ends_at,
             sport,
             price_cents,
-            trainer:trainers (
+            booking_deadline_hours,
+            trainer:trainers!inner (
               id, name, initials, rating, image_url, focus
             ),
             venue:venues!availability_slots_location_id_fkey (
@@ -118,15 +166,31 @@ export default function Home() {
           `
         )
         .eq("status", "available")
-        .gte("starts_at", new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString())
+        .is("package_id", null)
+        .eq("trainer.is_active", true)
+        .eq("trainer.approval_status", "approved")
+        .gt("starts_at", new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString())
         .order("starts_at", { ascending: true })
-        .limit(10);
+        .limit(10)
+        .overrideTypes<ShowcaseSlot[], { merge: false }>();
+
+      if (slotError) {
+        setShowcaseError(true);
+      }
 
       if (slotData && slotData.length > 0) {
-        slotData.forEach((slot: any) => {
-          if (slot.trainer) {
+        slotData.forEach((slot) => {
+          if (
+            slot.trainer &&
+            Number.isInteger(slot.booking_deadline_hours) &&
+            slot.booking_deadline_hours >= 0 &&
+            slot.booking_deadline_hours <= 720 &&
+            Date.parse(slot.starts_at) >
+              Date.now() + Math.max(2, slot.booking_deadline_hours) * 3600000
+          ) {
             items.push({
               id: slot.id,
+              startsAt: slot.starts_at,
               type: "slot",
               trainerId: slot.trainer.id,
               trainerName: slot.trainer.name,
@@ -146,7 +210,7 @@ export default function Home() {
       }
 
       // 2. Lespakketten ophalen uit Supabase
-      const { data: packageData } = await supabase
+      const { data: packageData, error: packageError } = await supabase
         .from("trainer_packages")
         .select(
           `
@@ -156,7 +220,7 @@ export default function Home() {
             lesson_count,
             starts_at,
             price_cents,
-            trainer:trainers (
+            trainer:trainers!inner (
               id, name, initials, rating, image_url, focus
             ),
             venue:venues!trainer_packages_location_id_fkey (
@@ -165,15 +229,26 @@ export default function Home() {
           `
         )
         .eq("is_active", true)
-        .gte("starts_at", new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString())
+        .eq("trainer.is_active", true)
+        .eq("trainer.approval_status", "approved")
+        .gt("starts_at", new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString())
         .order("starts_at", { ascending: true })
-        .limit(10);
+        .limit(10)
+        .overrideTypes<ShowcasePackage[], { merge: false }>();
+
+      if (packageError) {
+        setShowcaseError(true);
+      }
 
       if (packageData && packageData.length > 0) {
-        packageData.forEach((pkg: any) => {
-          if (pkg.trainer) {
+        packageData.forEach((pkg) => {
+          if (
+            pkg.trainer &&
+            [5, 8, 10, 12].includes(pkg.lesson_count)
+          ) {
             items.push({
               id: pkg.id,
+              startsAt: pkg.starts_at,
               type: "package",
               trainerId: pkg.trainer.id,
               trainerName: pkg.trainer.name,
@@ -182,7 +257,7 @@ export default function Home() {
               trainerRating: pkg.trainer.rating,
               sport: pkg.sport.toUpperCase(),
               titleOrFocus: pkg.title,
-              dateLabel: `${pkg.lesson_count}-WEKEN TRAJECT (Start: ${formatDate(pkg.starts_at)})`,
+              dateLabel: `${pkg.lesson_count} TRAININGEN · ${formatDate(pkg.starts_at)} · ${formatTime(pkg.starts_at)}`,
               timeLabel: formatTime(pkg.starts_at),
               locationLabel: pkg.venue ? `${pkg.venue.city} — ${pkg.venue.name}` : "Locatie volgt",
               priceLabel: formatEuro(pkg.price_cents),
@@ -193,9 +268,13 @@ export default function Home() {
         });
       }
 
+      items.sort(
+        (a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)
+      );
+
       setShowcaseItems(items);
-    } catch (error) {
-      console.error("Fout bij laden homepage showcase:", error);
+    } catch {
+      setShowcaseError(true);
     } finally {
       setLoadingShowcase(false);
     }
@@ -292,7 +371,7 @@ export default function Home() {
                 </p>
 
                 <p className="max-w-sm border-l-2 border-[#FF4B3E] pl-5 text-base leading-relaxed text-[#D7D9DA] sm:text-lg">
-                  Koppel direct met padel- en tennistrainers in jouw buurt. Kies je tijdslot en sta vandaag nog op de baan.
+                  Vind padel- en tennistrainers in jouw buurt. Vergelijk het aanbod en boek een beschikbaar trainingsmoment.
                 </p>
               </div>
 
@@ -304,7 +383,8 @@ export default function Home() {
                       type="text"
                       name="q"
                       placeholder="Zoek op stad of gemeente..."
-                      className="w-full bg-transparent px-4 py-3 text-[#14171A] outline-none font-sans font-medium placeholder:text-[#8A8F94]"
+                      aria-label="Zoek op stad of gemeente"
+                      className="w-full bg-transparent px-4 py-3 text-[#14171A] font-sans font-medium placeholder:text-[#53595E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14171A]"
                     />
                     <button
                       type="submit"
@@ -326,34 +406,34 @@ export default function Home() {
                     "Amsterdam",
                     "Utrecht",
                   ].map((city) => (
-                    <a
+                    <Link
                       key={city}
                       href={`/trainers?q=${encodeURIComponent(city)}`}
                       className="border border-white/30 bg-[#14171A] px-3 py-1.5 font-display text-xs text-white transition hover:border-[#D6FF3F] hover:bg-[#D6FF3F] hover:!text-[#14171A]"
                     >
                       {city.toUpperCase()}
-                    </a>
+                    </Link>
                   ))}
                 </div>
               </div>
 
               {/* Hero CTA buttons */}
               <div className="mt-8 flex flex-col gap-4 sm:flex-row">
-                <a
+                <Link
                   href="/trainers"
                   className="inline-flex items-center justify-center gap-4 bg-[#FF4B3E] px-7 py-4 font-display text-xl text-white transition duration-200 hover:-translate-y-1 hover:bg-[#D6FF3F] hover:!text-[#14171A]"
                 >
                   BEKIJK LESAANBOD. GOW!
                   <span aria-hidden="true" className="text-inherit">→</span>
-                </a>
+                </Link>
 
-                <a
+                <Link
                   href="/trainer-worden"
                   className="inline-flex items-center justify-center gap-4 border-2 border-white px-7 py-4 font-display text-xl text-white transition duration-200 hover:-translate-y-1 hover:bg-white hover:!text-[#14171A]"
                 >
                   WORD TRAINER
                   <span aria-hidden="true" className="text-inherit">→</span>
-                </a>
+                </Link>
               </div>
             </div>
 
@@ -380,25 +460,21 @@ export default function Home() {
                   {/* Rating & Afstand Badge uit Brandbook Pagina 13 */}
                   <div className="mt-4 flex gap-2">
                     <span className="bg-[#D6FF3F] px-3 py-1 font-display text-sm text-[#14171A]">
-                      4.8 ★
-                    </span>
-                    <span className="bg-black px-3 py-1 font-display text-sm text-white">
-                      0.8 KM
+                      VOORBEELDPROFIEL
                     </span>
                   </div>
 
                   <div className="mt-6 flex items-end justify-between border-t border-white/20 pt-4">
                     <div>
-                      <p className="text-xs text-[#8A8F94]">PRIJS PER LES</p>
+                      <p className="text-xs text-[#B9BEC2]">VOORBEELDPRIJS PER LES</p>
                       <p className="font-display text-4xl text-[#D6FF3F]">€80</p>
                     </div>
-
-                    <a
+                    <Link
                       href="/trainers"
                       className="bg-[#FF4B3E] px-8 py-3 font-display text-xl text-white transition hover:bg-[#D6FF3F] hover:!text-[#14171A]"
                     >
                       GOW!
-                    </a>
+                    </Link>
                   </div>
                 </div>
               </div>
@@ -460,13 +536,13 @@ export default function Home() {
               JOUW VOLGENDE LES BEGINT MET ÉÉN TIK.
             </p>
 
-            <a
+            <Link
               href="/trainers"
               className="inline-flex w-fit items-center gap-3 bg-[#14171A] px-6 py-4 font-display text-lg !text-white transition hover:bg-[#FF4B3E] hover:!text-white"
             >
               VIND EEN TRAINER
               <span aria-hidden="true" className="text-inherit">→</span>
-            </a>
+            </Link>
           </div>
         </div>
       </section>
@@ -500,23 +576,6 @@ export default function Home() {
               boek je les. Alles regel je snel en overzichtelijk in de GowTrain-app.
             </p>
 
-            <div className="mt-10 flex flex-col gap-4 sm:flex-row">
-              <a
-                href="#"
-                className="inline-flex items-center justify-center gap-3 bg-white px-6 py-4 font-display text-lg !text-[#14171A] transition hover:-translate-y-1 hover:bg-[#D6FF3F] hover:!text-[#14171A]"
-              >
-                DOWNLOAD VOOR IOS
-                <span aria-hidden="true" className="text-inherit">→</span>
-              </a>
-
-              <a
-                href="#"
-                className="inline-flex items-center justify-center gap-3 border-2 border-white px-6 py-4 font-display text-lg text-white transition hover:-translate-y-1 hover:bg-white hover:!text-[#14171A]"
-              >
-                DOWNLOAD VOOR ANDROID
-                <span aria-hidden="true" className="text-inherit">→</span>
-              </a>
-            </div>
 
             <p className="mt-5 text-sm text-[#8A8F94]">
               Binnenkort beschikbaar in de App Store en Google Play Store.
@@ -543,7 +602,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 🎾 DYNAMISCHE CARROUSEL: LIVE AANBOD (MAX 6 ITEMS) */}
+      {/* DYNAMISCHE CARROUSEL: ACTUEEL AANBOD */}
       <section
         id="trainers-overzicht"
         className="bg-[#D6FF3F] py-20 text-[#14171A] sm:py-28"
@@ -590,6 +649,12 @@ export default function Home() {
             </div>
           </div>
 
+          {showcaseError && showcaseItems.length > 0 && (
+            <p role="status" className="mt-6 text-sm font-semibold text-[#14171A]">
+              Een deel van het lesaanbod kon niet worden geladen.
+            </p>
+          )}
+
           {/* CARROUSEL CONTAINER */}
           <div
             ref={carouselRef}
@@ -598,7 +663,7 @@ export default function Home() {
             {showcaseItems.length > 0 ? (
               showcaseItems.slice(0, 9).map((item) => (
                 <article
-                  key={item.id}
+                  key={`${item.type}-${item.id}`}
                   className="group w-[300px] shrink-0 snap-start border-2 border-[#14171A] bg-white p-4 transition duration-200 hover:-translate-y-2 hover:shadow-[8px_8px_0_0_#14171A] sm:w-[360px]"
                 >
                   <div className="flex h-full flex-col justify-between bg-[#14171A] p-5 text-white">
@@ -669,48 +734,39 @@ export default function Home() {
                           )}
                         </div>
 
-                        <a
+                        <Link
                           href={item.href}
                           className="bg-[#FF4B3E] px-6 py-3 font-display text-base text-white transition group-hover:bg-[#D6FF3F] group-hover:!text-[#14171A]"
                         >
                           GOW! →
-                        </a>
+                        </Link>
                       </div>
                     </div>
                   </div>
                 </article>
               ))
             ) : (
-              /* FALLBACK KAARTEN */
-              <>
-                <article className="w-[320px] shrink-0 border-2 border-[#14171A] bg-white p-4">
-                  <div className="bg-[#14171A] p-5 text-white">
-                    <span className="bg-[#D6FF3F] px-3 py-1 font-display text-xs text-[#14171A]">TOM PEETERS</span>
-                    <h3 className="font-display text-3xl mt-4">TOM PEETERS</h3>
-                    <p className="text-sm text-[#B9BEC2]">Padel · Tactiek &amp; Gevorderden</p>
-                    <a href="/trainers" className="mt-6 block bg-[#FF4B3E] py-3 text-center font-display text-lg text-white">BEKIJK TRAINER →</a>
-                  </div>
-                </article>
-                <article className="w-[320px] shrink-0 border-2 border-[#14171A] bg-white p-4">
-                  <div className="bg-[#14171A] p-5 text-white">
-                    <span className="bg-[#FF4B3E] px-3 py-1 font-display text-xs text-white">SARAH VERMEULEN</span>
-                    <h3 className="font-display text-3xl mt-4">SARAH VERMEULEN</h3>
-                    <p className="text-sm text-[#B9BEC2]">Tennis · Beginners &amp; Techniek</p>
-                    <a href="/trainers" className="mt-6 block bg-[#FF4B3E] py-3 text-center font-display text-lg text-white">BEKIJK TRAINER →</a>
-                  </div>
-                </article>
-              </>
+              <p
+                role="status"
+                className="w-full border-2 border-[#14171A] bg-white p-6 text-base font-medium text-[#14171A]"
+              >
+                {loadingShowcase
+                  ? "Het actuele lesaanbod wordt opgehaald..."
+                  : showcaseError
+                    ? "Het lesaanbod kon niet worden opgehaald. Probeer het later opnieuw."
+                    : "Er zijn momenteel geen trainingen of lespakketten beschikbaar."}
+              </p>
             )}
           </div>
 
           <div className="mt-10 text-center">
-            <a
+            <Link
               href="/trainers"
               className="inline-flex items-center gap-3 border-2 border-[#14171A] px-7 py-4 font-display text-lg text-[#14171A] transition hover:bg-[#14171A] hover:!text-white"
             >
               BEKIJK ALLE TRAINERS &amp; AANBOD
               <span aria-hidden="true" className="text-inherit">→</span>
-            </a>
+            </Link>
           </div>
         </div>
       </section>
@@ -739,15 +795,15 @@ export default function Home() {
             </h2>
 
             <p className="mt-8 max-w-xl text-lg leading-relaxed text-white/90 sm:text-xl">
-              GowTrain helpt je zichtbaar te worden, je agenda te vullen en boekingen overzichtelijk te houden. Geen abonnementen, slechts 5% commissie per les.
+              GowTrain helpt je zichtbaar te worden, je agenda te vullen en boekingen overzichtelijk te houden. Geen abonnementskosten. De standaardcommissie is 5% per boeking.
             </p>
 
-            <a
+            <Link
               href="/trainer-worden"
               className="mt-9 inline-flex items-center gap-4 bg-[#14171A] px-7 py-5 font-display text-xl text-white transition hover:-translate-y-1 hover:bg-[#D6FF3F] hover:!text-[#14171A]"
             >
               WORD TRAINER. GOW! <span aria-hidden="true">→</span>
-            </a>
+            </Link>
           </div>
 
           <div className="border-2 border-[#14171A] bg-[#14171A] p-6 sm:p-8 shadow-[8px_8px_0_0_#14171A]">
@@ -813,7 +869,7 @@ export default function Home() {
                     BETROUWBAAR
                   </p>
                   <p className="mt-2 leading-relaxed text-[#B9BEC2]">
-                    Duidelijke afspraken, transparante prijzen en geverifieerde profielen.
+                    Duidelijke afspraken, transparante prijzen en door GowTrain goedgekeurde trainerprofielen.
                   </p>
                 </div>
               </div>
@@ -826,7 +882,7 @@ export default function Home() {
       <section className="bg-white py-20 text-[#14171A] sm:py-28">
         <div className="mx-auto flex max-w-7xl flex-col items-center px-5 text-center sm:px-8">
           <p className="font-display text-lg text-[#FF4B3E]">
-            DOWNLOAD DE APP. GOW!
+            ZOEK. BOEK. GOW!
           </p>
 
           <h2 className="mt-4 w-full max-w-5xl font-display text-6xl leading-[0.83] sm:text-7xl lg:text-8xl">
@@ -835,21 +891,13 @@ export default function Home() {
           </h2>
 
           <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
-            <a
-              href="#"
+            <Link
+              href="/trainers"
               className="inline-flex w-full items-center justify-center gap-4 bg-[#FF4B3E] px-8 py-5 font-display text-xl text-white transition hover:-translate-y-1 hover:bg-[#14171A] hover:!text-white sm:w-auto"
             >
-              DOWNLOAD VOOR IOS
-              <span aria-hidden="true" className="text-inherit">→</span>
-            </a>
-
-            <a
-              href="#"
-              className="inline-flex w-full items-center justify-center gap-4 border-2 border-[#14171A] px-8 py-5 font-display text-xl text-[#14171A] transition hover:-translate-y-1 hover:bg-[#14171A] hover:!text-white sm:w-auto"
-            >
-              DOWNLOAD VOOR ANDROID
-              <span aria-hidden="true" className="text-inherit">→</span>
-            </a>
+              BEKIJK HET LESAANBOD
+              <span aria-hidden="true">&rarr;</span>
+            </Link>
           </div>
         </div>
       </section>

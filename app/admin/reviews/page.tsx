@@ -403,7 +403,7 @@ export default function AdminReviewsPage() {
       setSuccessMessage(
         targetHidden
           ? `De review voor ${review.trainer_name} is verborgen en telt niet meer mee in de trainer-rating.`
-          : `De review voor ${review.trainer_name} is weer zichtbaar en telt weer mee in de trainer-rating.`
+          : `De review voor ${review.trainer_name} is goedgekeurd, openbaar zichtbaar en telt mee in de trainer-rating.`
       );
     } catch {
       if (isCurrent()) {
@@ -525,7 +525,7 @@ export default function AdminReviewsPage() {
               </h1>
 
               <p className="mt-4 max-w-2xl text-base leading-relaxed text-[#D7D9DA]">
-                Beheer de zichtbaarheid van beoordelingen. Verborgen
+                Controleer nieuwe beoordelingen voordat je ze publiceert. Verborgen
                 reviews blijven bewaard, maar worden niet openbaar
                 getoond en tellen niet mee in de trainer-rating.
               </p>
@@ -611,7 +611,7 @@ export default function AdminReviewsPage() {
 
               <p className="mt-4 text-xs leading-relaxed text-[#B9BEC2]">
                 Verberg reviews op inhoudelijke gronden, niet alleen
-                omdat de beoordeling negatief is. Weer tonen herstelt
+                omdat de beoordeling negatief is. Goedkeuren en tonen activeert
                 de openbare zichtbaarheid en laat de score opnieuw
                 meetellen.
               </p>
@@ -760,7 +760,7 @@ export default function AdminReviewsPage() {
                               {updating
                                 ? "VERWERKEN..."
                                 : review.is_hidden
-                                  ? "WEER TONEN"
+                                  ? "GOEDKEUREN EN TONEN"
                                   : "VERBERGEN"}
                             </button>
                           </div>

@@ -216,15 +216,16 @@ export default function PlayerPackagePurchases({
   }, [refreshing, reloadCount]);
 
   async function cancelPackage(
-    purchase: PackagePurchase
+    purchase: PackagePurchase,
+    checkedAt: number
   ): Promise<void> {
     if (submitInProgress.current) return;
 
     setErrorMessage("");
     setSuccessMessage("");
 
-    if (!canCancelNow(purchase, Date.now())) {
-      setNow(Date.now());
+    if (!canCancelNow(purchase, checkedAt)) {
+      setNow(checkedAt);
       setSelectedPurchaseId(null);
       setErrorMessage(
         "Dit pakket kan niet meer via deze actie kosteloos worden geannuleerd. Controleer de actuele status."
@@ -520,7 +521,9 @@ export default function PlayerPackagePurchases({
                         disabled={
                           busy || !canCancel || Boolean(loadError)
                         }
-                        onClick={() => void cancelPackage(purchase)}
+                        onClick={() =>
+                          void cancelPackage(purchase, Date.now())
+                        }
                         className="flex-1 bg-[#FF4B3E] px-4 py-3 font-display text-sm text-white transition hover:bg-white hover:text-[#14171A] disabled:opacity-60"
                       >
                         {submitting

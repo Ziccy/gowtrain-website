@@ -321,7 +321,7 @@ function getStatusPresentation(
       return {
         title: "BETALING CONTROLEREN.",
         message:
-          "Je betaling of boeking vereist aanvullende controle. Start geen nieuwe betaling. Bekijk Mijn boekingen of neem contact op met Gowtrain.",
+          "Je betaling of boeking vereist aanvullende controle. Start geen nieuwe betaling. Bekijk Mijn boekingen of neem contact op met GowTrain.",
         allowRetry: true,
         showContact: true,
       };
@@ -825,11 +825,11 @@ function ConfirmationScreen({
     : "";
 
   const calendarTitle = slot
-    ? `Gowtrain ${slot.sport.toUpperCase()}training bij ${trainerName}`
+    ? `GowTrain ${slot.sport.toUpperCase()}training bij ${trainerName}`
     : "";
 
   const calendarDescription =
-    `Gowtrain training bij ${trainerName}. ` +
+    `GowTrain training bij ${trainerName}. ` +
     `Locatie: ${venueName}. ` +
     "Inclusief baanhuur.";
 
@@ -1166,7 +1166,7 @@ function ConfirmationScreen({
 
                     {presentation.showContact && (
                       <Link
-                        href="/contact"
+                        href="/support"
                         className="inline-flex items-center justify-center border-2 border-white px-5 py-4 font-display text-base text-white transition hover:border-[#D6FF3F] hover:text-[#D6FF3F]"
                       >
                         CONTACT OPNEMEN

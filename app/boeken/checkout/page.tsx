@@ -199,7 +199,7 @@ function getStatusPresentation(
       return {
         title: "BETALING CONTROLEREN",
         description:
-          "De betaalstatus kon niet definitief worden vastgesteld. Start geen nieuwe betaling. Controleer Mijn boekingen of neem contact op met Gowtrain.",
+          "De betaalstatus kon niet definitief worden vastgesteld. Start geen nieuwe betaling. Controleer Mijn boekingen of neem contact op met GowTrain.",
         positive: false,
       };
 
@@ -1024,7 +1024,7 @@ function CheckoutScreen({
 
                   {state === "changed" && (
                     <p className="mt-4 text-sm leading-relaxed text-[#B9BEC2]">
-                      Heb je de training via de Gowtrain-app
+                      Heb je de training via de GowTrain-app
                       gereserveerd? Controleer of hervat de
                       betaling dan via de app.
                     </p>
@@ -1053,7 +1053,7 @@ function CheckoutScreen({
                       state === "pending"
                     ) && (
                       <Link
-                        href="/contact"
+                        href="/support"
                         className="inline-flex items-center justify-center border-2 border-white px-6 py-4 font-display text-base text-white transition hover:border-[#D6FF3F] hover:text-[#D6FF3F]"
                       >
                         CONTACT OPNEMEN

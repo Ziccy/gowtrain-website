@@ -44,6 +44,19 @@ type LessonOffer = {
   venue: VenueSummary | null;
 };
 
+type SlotRow = Omit<
+  LessonOffer,
+  "type" | "duration_minutes" | "ends_at"
+> & {
+  ends_at: string;
+  booking_deadline_hours: number;
+};
+
+type PackageRow = Omit<LessonOffer, "type"> & {
+  lesson_count: number;
+  title: string;
+};
+
 type Trainer = {
   id: string;
   initials: string;
@@ -68,21 +81,27 @@ const sportFilters: { label: string; value: SportFilter }[] = [
 
 const daypartOptions: { label: string; value: DaypartFilter }[] = [
   { label: "ALLE DAGDELEN", value: "all" },
-  { label: "OCHTEND · 08:00 - 12:00", value: "morning" },
+  { label: "OCHTEND · 07:00 - 12:00", value: "morning" },
   { label: "MIDDAG · 12:00 - 17:00", value: "afternoon" },
-  { label: "AVOND · 17:00 - 23:00", value: "evening" },
+  { label: "AVOND · 17:00 - 00:00", value: "evening" },
 ];
 
 function formatPriceCents(cents: number): string {
-  return `€${(cents / 100).toFixed(0)}`;
+  return new Intl.NumberFormat("nl-NL", {
+    style: "currency",
+    currency: "EUR",
+    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(cents / 100);
 }
 
 function formatPricePerHour(price: number): string {
-  return `€${Number(price).toFixed(0)}`;
+  return formatPriceCents(Math.round(Number(price) * 100));
 }
 
 function formatShortDate(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -94,6 +113,7 @@ function formatShortDate(value: string): string {
 
 function formatTime(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(value));
@@ -144,9 +164,9 @@ function slotMatchesFilters(
   if (startDate && date < startDate) return false;
   if (endDate && date > endDate) return false;
 
-  if (daypart === "morning") return minutes >= 8 * 60 && minutes < 12 * 60;
+  if (daypart === "morning") return minutes >= 7 * 60 && minutes < 12 * 60;
   if (daypart === "afternoon") return minutes >= 12 * 60 && minutes < 17 * 60;
-  if (daypart === "evening") return minutes >= 17 * 60 && minutes < 23 * 60;
+  if (daypart === "evening") return minutes >= 17 * 60 && minutes < 24 * 60;
 
   return true;
 }
@@ -173,13 +193,9 @@ function TrainersContent() {
   const [errorMessage, setErrorMessage] = useState<string>("");
 
   useEffect(() => {
-    void loadAllData();
-  }, []);
+    let active = true;
 
-  async function loadAllData(): Promise<void> {
-    setLoading(true);
-    setErrorMessage("");
-
+    async function loadAllData(): Promise<void> {
     try {
       const minBookingTime = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
 
@@ -191,9 +207,10 @@ function TrainersContent() {
         .eq("approval_status", "approved")
         .order("name", { ascending: true });
 
+      if (!active) return;
+
       if (trainerError) {
         setErrorMessage("De trainers konden niet worden geladen.");
-        setLoading(false);
         return;
       }
 
@@ -203,7 +220,7 @@ function TrainersContent() {
       // 2. HAAL LOSSE TIJDSLOTEN OP
       let fetchedSlots: LessonOffer[] = [];
       if (trainerIds.length > 0) {
-        const { data: slotData } = await supabase
+        const { data: slotData, error: slotError } = await supabase
           .from("availability_slots")
           .select(
             `
@@ -213,17 +230,36 @@ function TrainersContent() {
               sport,
               price_cents,
               currency,
+              booking_deadline_hours,
               trainer:trainers!inner ( id, initials, name, sport, focus, image_url ),
               venue:venues!availability_slots_location_id_fkey ( id, name, city, address_line )
             `
           )
           .in("trainer_id", trainerIds)
           .eq("status", "available")
-          .gte("starts_at", minBookingTime)
-          .order("starts_at", { ascending: true });
+          .is("package_id", null)
+          .gt("starts_at", minBookingTime)
+          .order("starts_at", { ascending: true })
+          .overrideTypes<SlotRow[], { merge: false }>();
+
+        if (!active) return;
+
+        if (slotError) {
+          setErrorMessage("De losse trainingen konden niet worden geladen. Probeer het later opnieuw.");
+          return;
+        }
 
         if (slotData) {
-          fetchedSlots = slotData.map((s: any) => {
+          const checkedAt = Date.now();
+
+          fetchedSlots = slotData.filter((slot) =>
+            Boolean(slot.trainer?.id) &&
+            Number.isInteger(slot.booking_deadline_hours) &&
+            slot.booking_deadline_hours >= 0 &&
+            slot.booking_deadline_hours <= 720 &&
+            Date.parse(slot.starts_at) >
+              checkedAt + Math.max(2, slot.booking_deadline_hours) * 3600000
+          ).map((s): LessonOffer => {
             const start = new Date(s.starts_at).getTime();
             const end = new Date(s.ends_at).getTime();
             return {
@@ -245,7 +281,7 @@ function TrainersContent() {
       // 3. HAAL LESPAKKETTEN OP
       let fetchedPackages: LessonOffer[] = [];
       if (trainerIds.length > 0) {
-        const { data: pkgData } = await supabase
+        const { data: pkgData, error: pkgError } = await supabase
           .from("trainer_packages")
           .select(
             `
@@ -263,11 +299,22 @@ function TrainersContent() {
           )
           .in("trainer_id", trainerIds)
           .eq("is_active", true)
-          .gte("starts_at", minBookingTime)
-          .order("starts_at", { ascending: true });
+          .gt("starts_at", minBookingTime)
+          .order("starts_at", { ascending: true })
+          .overrideTypes<PackageRow[], { merge: false }>();
+
+        if (!active) return;
+
+        if (pkgError) {
+          setErrorMessage("De lespakketten konden niet worden geladen. Probeer het later opnieuw.");
+          return;
+        }
 
         if (pkgData) {
-          fetchedPackages = pkgData.map((p: any) => ({
+          fetchedPackages = pkgData.filter((pkg) =>
+            Boolean(pkg.trainer?.id) &&
+            [5, 8, 10, 12].includes(pkg.lesson_count)
+          ).map((p): LessonOffer => ({
             id: p.id,
             type: "package",
             starts_at: p.starts_at,
@@ -287,6 +334,8 @@ function TrainersContent() {
         (a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()
       );
 
+      if (!active) return;
+
       setLessons(combinedLessons);
 
       const slotsCountMap = new Map<string, number>();
@@ -303,11 +352,20 @@ function TrainersContent() {
 
       setTrainers(trainersWithCount);
     } catch {
-      setErrorMessage("De gegevens konden niet worden geladen.");
+      if (active) {
+        setErrorMessage("De gegevens konden niet worden geladen.");
+      }
     } finally {
-      setLoading(false);
+      if (active) setLoading(false);
     }
-  }
+    }
+
+    void loadAllData();
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // GEFILTERD LESAANBOD
   const filteredLessons = useMemo(() => {
@@ -398,6 +456,7 @@ function TrainersContent() {
     setSelectedStartDate("");
     setSelectedEndDate("");
     setSelectedDaypart("all");
+    setSortBy("time_asc");
   }
 
   return (
@@ -419,9 +478,10 @@ function TrainersContent() {
           </div>
 
           {/* TAB SWITCHER */}
-          <div className="mb-6 flex gap-3 border-b-2 border-white/20 pb-4">
+          <div className="mb-6 flex flex-wrap gap-3 border-b-2 border-white/20 pb-4">
             <button
               type="button"
+              aria-pressed={activeTab === "lessons"}
               onClick={() => setActiveTab("lessons")}
               className={`border-2 px-6 py-3 font-display text-lg sm:text-xl transition ${
                 activeTab === "lessons"
@@ -434,6 +494,7 @@ function TrainersContent() {
 
             <button
               type="button"
+              aria-pressed={activeTab === "trainers"}
               onClick={() => setActiveTab("trainers")}
               className={`border-2 px-6 py-3 font-display text-lg sm:text-xl transition ${
                 activeTab === "trainers"
@@ -455,6 +516,7 @@ function TrainersContent() {
                   <span className="px-3 text-lg text-[#D6FF3F]">⌕</span>
                   <input
                     type="search"
+                    aria-label="Zoek op stad, clubnaam, trainer of specialisatie"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Zoek op stad, clubnaam, trainer of specialisatie..."
@@ -586,7 +648,7 @@ function TrainersContent() {
           </div>
 
           {/* TELLER BAR MET EVENENEENS WIS FILTERS KNOP */}
-          {!loading && (
+          {!loading && !errorMessage && (
             <div className="mt-6 flex items-center justify-between border-b-2 border-white/20 pb-3">
               <div className="flex items-center gap-3">
                 <span className="font-display text-2xl text-[#D6FF3F]">
@@ -635,7 +697,7 @@ function TrainersContent() {
               {filteredLessons.length === 0 ? (
                 <section className="border-2 border-white bg-white p-3 text-[#14171A] shadow-[8px_8px_0_0_#D6FF3F]">
                   <div className="bg-[#14171A] p-6 text-white sm:p-8">
-                    <p className="font-display text-4xl text-[#D6FF3F]">GEEN BLAUWE OF GELE KAARTEN GEVONDEN.</p>
+                    <p className="font-display text-4xl text-[#D6FF3F]">GEEN TRAININGEN GEVONDEN.</p>
                     <p className="mt-3 text-base text-[#B9BEC2]">
                       Geen beschikbare lessen gevonden binnen de gekozen periode, lesvorm of sport. Pas je filters aan.
                     </p>
@@ -644,7 +706,7 @@ function TrainersContent() {
                       onClick={resetFilters}
                       className="mt-6 bg-[#FF4B3E] px-6 py-4 font-display text-lg text-white hover:bg-[#D6FF3F] hover:!text-[#14171A]"
                     >
-                      × WIS FILTERS &amp; HERLAAD →
+                      × WIS FILTERS
                     </button>
                   </div>
                 </section>
@@ -658,7 +720,7 @@ function TrainersContent() {
 
                     return (
                       <article
-                        key={item.id}
+                        key={`${item.type}-${item.id}`}
                         className={`group border-2 bg-white p-3 text-[#14171A] transition duration-200 hover:-translate-y-1 ${
                           isPackage
                             ? "border-[#D6FF3F] shadow-[6px_6px_0_0_#D6FF3F]"
@@ -671,7 +733,7 @@ function TrainersContent() {
                             {/* BADGE: SPORT + LES VORM */}
                             <div className="flex justify-between items-start gap-2">
                               <span className="bg-[#FF4B3E] px-2.5 py-1 font-display text-[10px] text-white uppercase">
-                                {item.sport.toUpperCase()} · {isPackage ? `${item.lesson_count} LESSEN TRAJECT` : "LOSSE LES"}
+                                {item.sport.toUpperCase()} · {isPackage ? `LESPAKKET · ${item.lesson_count} LESSEN` : "LOSSE LES"}
                               </span>
 
                               <span className="font-display text-2xl text-[#D6FF3F]">
@@ -682,13 +744,23 @@ function TrainersContent() {
                             {/* TITEL / DATUM */}
                             <div className="mt-4">
                               {isPackage ? (
-                                <h3 className="font-display text-2xl text-white leading-tight">{item.title}</h3>
+                                <>
+                                  <h3 className="font-display text-2xl text-white leading-tight">
+                                    {item.title}
+                                  </h3>
+                                  <p className="mt-2 font-display text-lg text-[#D6FF3F]">
+                                    START: {formatShortDate(item.starts_at)}
+                                  </p>
+                                </>
                               ) : (
                                 <p className="font-display text-lg text-[#D6FF3F]">{formatShortDate(item.starts_at)}</p>
                               )}
 
                               <p className="font-display text-3xl mt-1">
                                 {formatTime(item.starts_at)} {item.ends_at ? `– ${formatTime(item.ends_at)}` : ""}
+                              </p>
+                              <p className="mt-1 text-xs text-[#B9BEC2]">
+                                {item.duration_minutes} minuten{isPackage ? " per les" : ""} · inclusief baanhuur
                               </p>
                             </div>
 
@@ -772,15 +844,18 @@ function TrainersContent() {
 
                           <div className="mt-4 flex flex-wrap items-center gap-2">
                             <span className="bg-[#2A2E31] px-2.5 py-1 font-display text-xs text-white">
-                              {trainer.city || "Nederland"}
+                              {trainer.city || "Locatie volgt"}
                             </span>
                             {(trainer.available_slots_count ?? 0) > 0 ? (
                               <span className="bg-[#FF4B3E] px-2.5 py-1 font-display text-xs text-white">
-                                {trainer.available_slots_count} UUR BOEKBAAR
+                                {trainer.available_slots_count} {trainer.available_slots_count === 1 ? "LOSSE LES" : "LOSSE LESSEN"}
                               </span>
                             ) : (
                               <span className="border border-white/15 px-2.5 py-1 font-display text-xs text-[#8A8F94]">
-                                OP AANVRAAG
+                                {lessons.some((lesson) =>
+                                  lesson.type === "package" &&
+                                  lesson.trainer?.id === trainer.id
+                                ) ? "LESPAKKETTEN BESCHIKBAAR" : "GEEN ACTUEEL AANBOD"}
                               </span>
                             )}
                           </div>

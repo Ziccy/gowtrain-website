@@ -1009,7 +1009,7 @@ function MijnBoekingenContent() {
       setReviewRating(5);
 
       await loadPlayerBookings(false);
-      setSuccessMessage("Bedankt! Je beoordeling is geplaatst.");
+      setSuccessMessage("Bedankt! Je beoordeling is ontvangen.");
     } catch {
       showError("Je review kon niet worden opgeslagen.");
     } finally {

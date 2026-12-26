@@ -41,6 +41,7 @@ type AvailabilitySlot = {
   sport: "padel" | "tennis";
   max_participants: number;
   price_cents: number;
+  booking_deadline_hours: number;
   currency: string;
   venue: VenueSummary | null;
 };
@@ -73,6 +74,7 @@ function getTrainerInitials(trainer: Trainer): string {
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -84,6 +86,7 @@ function formatDate(value: string): string {
 
 function formatFullDate(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -94,6 +97,7 @@ function formatFullDate(value: string): string {
 
 function formatTime(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(value));
@@ -127,7 +131,11 @@ export default function TrainerDetailPage() {
   const params = useParams<{ id: string }>();
   const trainerId = Array.isArray(params.id) ? params.id[0] : params.id;
 
-  const [trainer, setTrainer] = useState<Trainer | null>();
+  return <TrainerProfile key={trainerId} trainerId={trainerId} />;
+}
+
+function TrainerProfile({ trainerId }: { trainerId: string }) {
+  const [trainer, setTrainer] = useState<Trainer | null>(null);
   const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
   const [packages, setPackages] = useState<TrainerPackage[]>([]);
 
@@ -138,19 +146,9 @@ export default function TrainerDetailPage() {
   const [errorMessage, setErrorMessage] = useState<string>("");
 
   useEffect(() => {
-    if (!trainerId) {
-      setLoading(false);
-      setErrorMessage("Deze trainer kon niet worden gevonden.");
-      return;
-    }
+    let active = true;
 
-    void loadTrainer(trainerId);
-  }, [trainerId]);
-
-  async function loadTrainer(selectedTrainerId: string): Promise<void> {
-    setLoading(true);
-    setErrorMessage("");
-
+    async function loadTrainer(selectedTrainerId: string): Promise<void> {
     try {
       const { data: trainerData, error: trainerError } = await supabase
         .from("trainers")
@@ -175,9 +173,16 @@ export default function TrainerDetailPage() {
         .eq("id", selectedTrainerId)
         .eq("is_active", true)
         .eq("approval_status", "approved")
-        .single();
+        .maybeSingle();
 
-      if (trainerError || !trainerData) {
+      if (!active) return;
+
+      if (trainerError) {
+        setErrorMessage("Het trainerprofiel kon niet worden geladen. Probeer het later opnieuw.");
+        return;
+      }
+
+      if (!trainerData) {
         setTrainer(null);
         setSlots([]);
         setPackages([]);
@@ -192,7 +197,7 @@ export default function TrainerDetailPage() {
       ).toISOString();
 
       // 2. Losse tijdsloten ophalen
-      const { data: slotData } = await supabase
+      const { data: slotData, error: slotError } = await supabase
         .from("availability_slots")
         .select(
           `
@@ -203,6 +208,7 @@ export default function TrainerDetailPage() {
             max_participants,
             price_cents,
             currency,
+            booking_deadline_hours,
             venue:venues!availability_slots_location_id_fkey (
               id, name, city, address_line, postal_code
             )
@@ -210,14 +216,30 @@ export default function TrainerDetailPage() {
         )
         .eq("trainer_id", selectedTrainerId)
         .eq("status", "available")
-        .gte("starts_at", minBookingTime)
+        .is("package_id", null)
+        .gt("starts_at", minBookingTime)
         .order("starts_at", { ascending: true })
-        .limit(3);
+        .overrideTypes<AvailabilitySlot[], { merge: false }>();
 
-      setSlots((slotData ?? []) as unknown as AvailabilitySlot[]);
+      if (!active) return;
+
+      if (slotError) {
+        setErrorMessage("De beschikbaarheid kon niet worden geladen. Probeer het later opnieuw.");
+        return;
+      }
+
+      const checkedAt = Date.now();
+
+      setSlots((slotData ?? []).filter((slot) =>
+        Number.isInteger(slot.booking_deadline_hours) &&
+        slot.booking_deadline_hours >= 0 &&
+        slot.booking_deadline_hours <= 720 &&
+        Date.parse(slot.starts_at) >
+          checkedAt + Math.max(2, slot.booking_deadline_hours) * 3600000
+      ).slice(0, 3));
 
       // 3. Lespakketten ophalen
-      const { data: packageData } = await supabase
+      const { data: packageData, error: packageError } = await supabase
         .from("trainer_packages")
         .select(
           `
@@ -237,21 +259,39 @@ export default function TrainerDetailPage() {
         )
         .eq("trainer_id", selectedTrainerId)
         .eq("is_active", true)
-        .gte("starts_at", minBookingTime)
-        .order("starts_at", { ascending: true });
+        .gt("starts_at", minBookingTime)
+        .order("starts_at", { ascending: true })
+        .overrideTypes<TrainerPackage[], { merge: false }>();
 
-      setPackages((packageData ?? []) as unknown as TrainerPackage[]);
+      if (!active) return;
+
+      if (packageError) {
+        setErrorMessage("De lespakketten konden niet worden geladen. Probeer het later opnieuw.");
+        return;
+      }
+
+      setPackages((packageData ?? []).filter((pkg) =>
+        [5, 8, 10, 12].includes(pkg.lesson_count)
+      ));
     } catch {
-      setTrainer(null);
-      setSlots([]);
-      setPackages([]);
-      setErrorMessage("De trainer kon niet worden geladen.");
+      if (active) {
+        setErrorMessage("De trainer kon niet worden geladen.");
+      }
     } finally {
-      setLoading(false);
+      if (active) setLoading(false);
     }
-  }
+    }
 
-  if (loading) {
+    if (trainerId) {
+      void loadTrainer(trainerId);
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [trainerId]);
+
+  if (loading && trainerId) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center bg-[#14171A] px-5 text-white">
         <div className="flex flex-col items-center">
@@ -272,7 +312,7 @@ export default function TrainerDetailPage() {
         <section className="flex flex-1 items-center justify-center px-5 py-16">
           <div className="w-full max-w-xl border-2 border-white bg-white p-3 text-[#14171A] shadow-[10px_10px_0_0_#FF4B3E]">
             <div className="bg-[#14171A] p-6 text-white sm:p-8">
-              <p className="font-display text-lg text-[#FF4B3E]">TRAINER NIET GEVONDEN</p>
+              <p className="font-display text-lg text-[#FF4B3E]">PROFIEL NIET BESCHIKBAAR</p>
               <h1 className="mt-4 font-display text-5xl leading-[0.85] sm:text-6xl">DEZE MATCH IS EVEN WEG.</h1>
               <p className="mt-6 text-lg leading-relaxed text-[#B9BEC2]">
                 {errorMessage || "Deze trainer is niet meer beschikbaar."}
@@ -355,7 +395,7 @@ export default function TrainerDetailPage() {
               <div className="flex shrink-0 items-center gap-3">
                 <div className="border-2 border-white bg-[#14171A] px-5 py-3 shadow-[4px_4px_0_0_#FF4B3E]">
                   <p className="font-display text-3xl leading-none text-[#D6FF3F]">
-                    €{Number(trainer.price_per_hour).toFixed(0)}
+                    {formatEuro(Math.round(Number(trainer.price_per_hour) * 100))}
                   </p>
                   <p className="mt-1 font-display text-[10px] text-[#B9BEC2]">
                     PER UUR (INCL. BAAN)
@@ -407,13 +447,13 @@ export default function TrainerDetailPage() {
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                       <div>
                         <span className="bg-[#D6FF3F] px-2.5 py-0.5 font-display text-[10px] text-[#14171A]">
-                          MEESTE VOORDEEL
+                          LESPAKKETTEN
                         </span>
                         <p className="font-display text-2xl text-[#D6FF3F] mt-2">
                           COMPLETE LESPAKKETTEN &amp; TRAJECTEN
                         </p>
                         <p className="text-xs text-[#B9BEC2] mt-1 leading-relaxed">
-                          {firstName} biedt ook {packages.length} complete {packages.length === 1 ? "lespakket" : "lespakketten"} aan voor meerdere weken.
+                          {firstName} biedt ook {packages.length} {packages.length === 1 ? "lespakket" : "lespakketten"} aan.
                         </p>
                       </div>
 
@@ -482,7 +522,7 @@ export default function TrainerDetailPage() {
 
                 {/* LOSSE BINNENKORT BESCHIKBARE LESSEN */}
                 <div>
-                  <p className="font-display text-sm text-[#FF4B3E]">EERSTVOLGENDE LOSSE SLOTS</p>
+                  <p className="font-display text-sm text-[#FF4B3E]">EERSTVOLGENDE LOSSE TRAININGEN</p>
 
                   {slots.length > 0 ? (
                     <div className="mt-3 space-y-3">
@@ -528,8 +568,8 @@ export default function TrainerDetailPage() {
                     </div>
                   ) : (
                     <div className="mt-3 border-2 border-white/20 bg-[#14171A] p-5 text-center text-[#B9BEC2]">
-                      <p className="font-display text-lg text-[#D6FF3F]">GEEN LOSSE SLOTS DIT WEEKEND.</p>
-                      <p className="mt-1 text-xs">Klik hierboven op 'Bekijk Alle Dagen & Tijden' voor alle opties.</p>
+                      <p className="font-display text-lg text-[#D6FF3F]">GEEN LOSSE TRAININGEN BESCHIKBAAR.</p>
+                      <p className="mt-1 text-xs">Bekijk de volledige agenda voor de actuele beschikbaarheid.</p>
                     </div>
                   )}
                 </div>
@@ -544,7 +584,7 @@ export default function TrainerDetailPage() {
             <div className="mt-8 space-y-6">
               <div className="flex items-center gap-3">
                 <span className="bg-[#D6FF3F] px-3 py-1 font-display text-xs text-[#14171A]">
-                  MEESTE VOORDEEL
+                  LESPAKKETTEN
                 </span>
                 <p className="font-display text-base text-[#D6FF3F]">
                   COMPLETE TRAJECTEN VAN {firstName}
@@ -565,7 +605,7 @@ export default function TrainerDetailPage() {
                           <div className="flex items-start justify-between gap-4">
                             <div>
                               <span className="bg-[#FF4B3E] px-2.5 py-1 font-display text-xs text-white">
-                                {pkg.lesson_count} LESSEN TRAJECT
+                                LESPAKKET · {pkg.lesson_count} TRAININGEN
                               </span>
                               <h3 className="mt-2 font-display text-2xl text-white">
                                 {pkg.title}
@@ -577,14 +617,14 @@ export default function TrainerDetailPage() {
                                 {formatEuro(pkg.price_cents, pkg.currency)}
                               </p>
                               <p className="text-[10px] text-[#8A8F94]">
-                                {formatEuro(perLessonCents, pkg.currency)} / LES
+                                Gemiddeld {formatEuro(perLessonCents, pkg.currency)} / LES
                               </p>
                             </div>
                           </div>
 
                           <div className="mt-4 space-y-1.5 border-y border-white/20 py-3 text-xs text-[#B9BEC2]">
                             <p><b>Startdatum:</b> {formatFullDate(pkg.starts_at)} om {formatTime(pkg.starts_at)}</p>
-                            <p><b>Duur:</b> {pkg.duration_minutes} min per les ({pkg.lesson_count} weken lang)</p>
+                            <p><b>Duur:</b> {pkg.duration_minutes} minuten per training</p>
                             <p><b>Locatie:</b> {getVenueLabel(pkg.venue)}</p>
                             <p><b>Groep:</b> Max. {pkg.max_participants} {pkg.max_participants === 1 ? "speler (privé)" : "spelers"}</p>
                           </div>
