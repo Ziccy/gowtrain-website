@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import BookingChatModal from "@/components/BookingChatModal";
+import TrainerBookingIssueModal from "@/components/TrainerBookingIssueModal";
 
 import { supabase } from "@/lib/supabase-browser";
 import { getBookingMessageStates } from "@/lib/booking-message-state";
@@ -316,7 +317,8 @@ export default function TrainerDashboardPage() {
     useState<TrainerAccount | null>(null);
   const [currentUserId, setCurrentUserId] = useState("");
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [availableSlotsCount, setAvailableSlotsCount] = useState(0);
+  const [availableSlotsCount, setAvailableSlotsCount] =
+    useState<number | null>(null);
 
   const [bookingFilter, setBookingFilter] =
     useState<BookingFilter>("all");
@@ -328,6 +330,7 @@ export default function TrainerDashboardPage() {
   const [profileMissing, setProfileMissing] = useState(false);
 
   const [chatBooking, setChatBooking] = useState<Booking | null>(null);
+  const [issueBooking, setIssueBooking] = useState<Booking | null>(null);
   const [chatStatusError, setChatStatusError] = useState("");
   const [chatRefreshVersion, setChatRefreshVersion] = useState(0);
 
@@ -429,10 +432,7 @@ export default function TrainerDashboardPage() {
 
     const bookingIds = JSON.parse(chatBookingIdsKey) as string[];
 
-    if (bookingIds.length === 0) {
-      setChatStatusError("");
-      return;
-    }
+    if (bookingIds.length === 0) return;
 
     let active = true;
     let busy = false;
@@ -539,39 +539,34 @@ export default function TrainerDashboardPage() {
    * Bestaande indicatieve dashboardberekening behouden.
    * Geen berekening van uitgevoerde bankuitbetalingen.
    */
-  const thisMonthNetEarningsCents = useMemo(() => {
-    const currentDate = new Date();
-    const currentYear = currentDate.getFullYear();
-    const currentMonth = currentDate.getMonth();
+  const currentAmsterdamMonth =
+    getAmsterdamSlotDate(new Date(now).toISOString()).slice(0, 7);
 
+  const thisMonthNetEarningsCents = useMemo(() => {
     let totalCents = 0;
 
-    bookings.forEach((booking) => {
+    for (const booking of bookings) {
       if (
-        booking.status === "confirmed" ||
-        booking.status === "completed"
-      ) {
-        const startsAt = booking.availability_slots?.starts_at;
-        const date = startsAt
-          ? new Date(startsAt)
-          : new Date(booking.created_at);
+        booking.status !== "confirmed" &&
+        booking.status !== "completed"
+      ) continue;
 
-        if (
-          date.getFullYear() === currentYear &&
-          date.getMonth() === currentMonth
-        ) {
-          totalCents +=
-            booking.trainer_net_amount_cents ||
-            (
-              booking.total_price_cents -
-              (booking.commission_amount_cents || 0)
-            );
-        }
+      const date = getAmsterdamSlotDate(
+        booking.availability_slots?.starts_at
+      );
+
+      if (!date || date.slice(0, 7) !== currentAmsterdamMonth) {
+        continue;
       }
-    });
+
+      totalCents +=
+        booking.trainer_net_amount_cents ??
+        (booking.total_price_cents -
+          (booking.commission_amount_cents ?? 0));
+    }
 
     return totalCents;
-  }, [bookings]);
+  }, [bookings, currentAmsterdamMonth]);
 
   const stripeHasStarted = Boolean(
     trainerAccount?.stripe_account_id
@@ -786,7 +781,8 @@ export default function TrainerDashboardPage() {
         setChatBooking(null);
         setChatStatusError("");
         setTrainerAccount(null);
-        setAvailableSlotsCount(0);
+        setAvailableSlotsCount(null);
+        setIssueBooking(null);
         setPendingTrainerCancellation(null);
       }
 
@@ -811,7 +807,8 @@ export default function TrainerDashboardPage() {
       if (!trainerData) {
         setTrainerAccount(null);
         setBookings([]);
-        setAvailableSlotsCount(0);
+        setAvailableSlotsCount(null);
+        setIssueBooking(null);
         setProfileMissing(true);
         return false;
       }
@@ -825,7 +822,8 @@ export default function TrainerDashboardPage() {
       ) {
         setBookings([]);
         setChatBooking(null);
-        setAvailableSlotsCount(0);
+        setAvailableSlotsCount(null);
+        setIssueBooking(null);
         return false;
       }
 
@@ -888,26 +886,43 @@ export default function TrainerDashboardPage() {
         }));
       });
 
+      if (rawBookings.length === 0) setChatStatusError("");
       setChatRefreshVersion((value) => value + 1);
       setNow(Date.now());
 
-      const { count, error: slotsError } = await supabase
+      const checkedAt = Date.now();
+
+      const { data: openSlots, error: slotsError } = await supabase
         .from("availability_slots")
-        .select("id", { count: "exact", head: true })
+        .select("starts_at, booking_deadline_hours")
         .eq("trainer_id", trainer.id)
         .eq("status", "available")
-        .gte("starts_at", new Date().toISOString());
+        .is("package_id", null)
+        .gt(
+          "starts_at",
+          new Date(checkedAt + 2 * 3600000).toISOString()
+        )
+        .order("starts_at", { ascending: true });
 
       if (!isCurrent()) return false;
 
-      if (slotsError) {
+      if (slotsError || !Array.isArray(openSlots)) {
+        setAvailableSlotsCount(null);
         showError(
-          "De boekingen zijn geladen, maar het aantal open tijdsloten kon niet worden vernieuwd."
+          "De boekingen zijn geladen, maar het aantal open tijdsloten kon niet worden bevestigd."
         );
         return false;
       }
 
-      setAvailableSlotsCount(count ?? 0);
+      setAvailableSlotsCount(
+        openSlots.filter((slot) =>
+          Number.isInteger(slot.booking_deadline_hours) &&
+          slot.booking_deadline_hours >= 0 &&
+          Date.parse(slot.starts_at) >
+            checkedAt +
+            Math.max(2, slot.booking_deadline_hours) * 3600000
+        ).length
+      );
       return true;
     } catch (error: unknown) {
       if (isCurrent()) {
@@ -1210,7 +1225,12 @@ export default function TrainerDashboardPage() {
   }
 
   async function handleLogout(): Promise<void> {
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      showError("Uitloggen lukt nu niet. Probeer het opnieuw.");
+      return;
+    }
     router.replace("/trainer-login");
     router.refresh();
   }
@@ -1324,6 +1344,10 @@ export default function TrainerDashboardPage() {
     const isRejected =
       trainerAccount?.approval_status === "rejected";
 
+    const isInactive =
+      trainerAccount?.approval_status === "approved" &&
+      trainerAccount.is_active !== true;
+
     return (
       <main className="flex min-h-screen flex-col bg-[#14171A] text-white">
         <section className="flex flex-1 items-center justify-center px-5 py-16">
@@ -1332,19 +1356,25 @@ export default function TrainerDashboardPage() {
               <p className="font-display text-lg text-[#FF4B3E]">
                 {isRejected
                   ? "AANMELDING AFGEKEURD"
-                  : "WACHT OP GOEDKEURING"}
+                  : isInactive
+                    ? "PROFIEL INACTIEF"
+                    : "WACHT OP GOEDKEURING"}
               </p>
 
               <h1 className="mt-4 font-display text-5xl leading-tight">
                 {isRejected
                   ? "JE PROFIEL IS NIET GOEDGEKEURD."
-                  : "JE PROFIEL IS IN BEHANDELING."}
+                  : isInactive
+                    ? "JE PROFIEL IS NIET ACTIEF."
+                    : "JE PROFIEL IS IN BEHANDELING."}
               </h1>
 
               <p className="mt-6 text-lg leading-relaxed text-[#B9BEC2]">
                 {isRejected
-                  ? "Neem contact op met Gowtrain als je denkt dat dit een vergissing is."
-                  : "We controleren je trainerprofiel. Je ontvangt bericht zodra je live kunt gaan."}
+                  ? "Neem contact op met GowTrain als je denkt dat dit een vergissing is."
+                  : isInactive
+                    ? "Je profiel is momenteel niet actief. Neem contact op met GowTrain voor meer informatie."
+                    : "We controleren je trainerprofiel. Je ontvangt bericht zodra je live kunt gaan."}
               </p>
 
               <button
@@ -1452,7 +1482,7 @@ export default function TrainerDashboardPage() {
             </div>
           )}
 
-          {chatStatusError && (
+          {bookings.length > 0 && chatStatusError && (
             <div
               role="status"
               className="mt-7 border-2 border-[#FF4B3E] p-4 text-sm text-[#D7D9DA]"
@@ -1484,6 +1514,23 @@ export default function TrainerDashboardPage() {
             >
               {successMessage}
             </div>
+          )}
+
+          {issueBooking && (
+            <TrainerBookingIssueModal
+              bookingId={issueBooking.id}
+              playerName={issueBooking.player_name}
+              trainingLabel={
+                formatDate(issueBooking.availability_slots?.starts_at) +
+                " · " +
+                formatTime(issueBooking.availability_slots?.starts_at)
+              }
+              onClose={() => setIssueBooking(null)}
+              onSubmitted={() => {
+                setIssueBooking(null);
+                setSuccessMessage("Je melding is ontvangen door GowTrain.");
+              }}
+            />
           )}
 
           {/* CHAT */}
@@ -1710,10 +1757,10 @@ export default function TrainerDashboardPage() {
           <div className="mt-8 grid gap-4 sm:grid-cols-3">
             <div className="border-2 border-[#D6FF3F] bg-[#D6FF3F] p-5 text-[#14171A] shadow-[4px_4px_0_0_#FF4B3E]">
               <p className="font-display text-4xl sm:text-5xl">
-                {availableSlotsCount}
+                {availableSlotsCount ?? "—"}
               </p>
               <p className="mt-2 font-display text-sm">
-                OPEN TIJDSLOTEN
+                BOEKBARE LOSSE TIJDSLOTEN
               </p>
             </div>
 
@@ -1846,7 +1893,7 @@ export default function TrainerDashboardPage() {
           <section className="mt-10 flex flex-col justify-between gap-5 border-2 border-[#D6FF3F] bg-[#D6FF3F] p-5 text-[#14171A] shadow-[5px_5px_0_0_#FF4B3E] sm:flex-row sm:items-center sm:p-6">
             <div>
               <p className="font-display text-xs">
-                INDICATIEF TRAINERSDEEL DEZE MAAND — NIET UITBETAALD
+                INDICATIEF TRAINERSDEEL DEZE MAAND
               </p>
               <p className="mt-2 font-display text-4xl leading-none">
                 {formatEuro(thisMonthNetEarningsCents)}
@@ -1960,6 +2007,18 @@ export default function TrainerDashboardPage() {
                         const canCancel =
                           canTrainerCancelBooking(booking);
                         const chat = booking.chat_state;
+
+                        const startsAt = Date.parse(slot?.starts_at ?? "");
+                        const endsAt = Date.parse(slot?.ends_at ?? "");
+
+                        const canReportIssue =
+                          ["confirmed", "completed"].includes(booking.status) &&
+                          Boolean(booking.paid_at) &&
+                          Number.isFinite(startsAt) &&
+                          Number.isFinite(endsAt) &&
+                          endsAt > startsAt &&
+                          now >= startsAt &&
+                          now < endsAt + 24 * 3600000;
 
                         return (
                           <article
@@ -2078,6 +2137,20 @@ export default function TrainerDashboardPage() {
         : "GESPREK OPENEN"}
   </button>
 </div>
+
+                                {canReportIssue && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      clearMessages();
+                                      setPendingTrainerCancellation(null);
+                                      setIssueBooking(booking);
+                                    }}
+                                    className="min-h-11 w-full border border-white/30 px-4 py-3 font-display text-sm text-white transition hover:border-[#D6FF3F] hover:text-[#D6FF3F]"
+                                  >
+                                    PROBLEEM MELDEN
+                                  </button>
+                                )}
 
                                 {canCancel && (
                                   <button

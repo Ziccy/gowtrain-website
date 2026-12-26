@@ -175,7 +175,7 @@ export default function TrainerLocatiesPage() {
       setCity("");
       setCountryCode("NL");
 
-      setSuccessMessage("Locatie toegevoegd. Je kunt deze nu aan een tijdslot koppelen.");
+      setSuccessMessage("Locatie opgeslagen in je persoonlijke locatieoverzicht.");
     } catch (error) {
       console.error("Onverwachte locatie-toevoegfout:", error);
       showError("Je locatie kon niet worden opgeslagen. Probeer het opnieuw.");
@@ -311,8 +311,9 @@ export default function TrainerLocatiesPage() {
             </h1>
 
             <p className="mt-6 max-w-2xl text-lg leading-relaxed text-[#D7D9DA]">
-              Voeg de clubs en banen toe waar jij lesgeeft. Daarna kies je
-              eenvoudig de juiste locatie bij elk tijdslot.
+              Beheer je persoonlijke locatieoverzicht.
+              Bij het plannen van trainingen kies je uit de
+              beschikbare clublocaties van GowTrain.
             </p>
           </div>
 

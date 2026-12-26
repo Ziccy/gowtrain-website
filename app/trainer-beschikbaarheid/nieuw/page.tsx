@@ -1223,7 +1223,7 @@ export default function NieuwVastMomentPage() {
 
                       <p>
                         Maximaal {participants} spelers per les.
-                        Boekingsdeadline bij aanmaken: 24 uur vóór de les.
+                        Standaard boekingsdeadline: 2 uur vóór de training.
                       </p>
 
                       {horizonEnd && (

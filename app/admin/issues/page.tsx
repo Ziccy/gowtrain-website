@@ -56,7 +56,6 @@ type IssueBooking = {
   id: string;
   package_purchase_id: string | null;
   player_name: string;
-  player_email: string;
   participant_count: number;
   total_price_cents: number;
   currency: string;
@@ -416,7 +415,6 @@ export default function AdminIssuesPage() {
             id,
             package_purchase_id,
             player_name,
-            player_email,
             participant_count,
             total_price_cents,
             currency,

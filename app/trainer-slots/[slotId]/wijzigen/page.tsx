@@ -343,6 +343,7 @@ export default function TrainerSlotWijzigenPage() {
         .eq("id", slotId)
         .eq("trainer_id", trainer.id)
         .eq("status", "available")
+        .is("package_id", null)
         .maybeSingle();
 
       if (slotError || !slotData) {
@@ -480,6 +481,7 @@ export default function TrainerSlotWijzigenPage() {
         .eq("id", originalSlot.id)
         .eq("trainer_id", trainerAccount.id)
         .eq("status", "available")
+        .is("package_id", null)
         .select("id")
         .maybeSingle();
 

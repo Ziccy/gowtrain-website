@@ -50,7 +50,7 @@ export const organisation = {
 
   supabaseRegion: "Ierland (Europese Unie)",
 
-  initialMarkets: ["Nederland", "België"],
+  initialMarkets: ["Nederland"],
 } as const;
 
 /*

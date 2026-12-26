@@ -606,7 +606,7 @@ export default function TrainerPakketToevoegenPage() {
 
               <p className="mt-4 max-w-2xl text-base leading-relaxed text-[#D7D9DA]">
                 Bied spelers een compleet traject aan op een vast wekelijks
-                tijdstip in Nederland of België.
+                tijdstip in Nederland.
               </p>
             </div>
 
@@ -846,7 +846,7 @@ export default function TrainerPakketToevoegenPage() {
                     </p>
 
                     <p className="mt-1">
-                      Dit is de lokale tijd in Nederland en België.
+                      Dit is de lokale tijd in Nederland.
                       Bij de zomer- en wintertijdwisseling blijft het
                       gekozen lokale begintijdstip gelijk.
                     </p>

@@ -52,6 +52,7 @@ const filters: { label: string; value: TrainerFilter }[] = [
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -882,11 +883,11 @@ async function updateTrainer(
                             </p>
 
                             <p className="mt-1 font-display text-xl text-[#D6FF3F]">
-                              €
-                              {Number(
-                                trainer.price_per_hour
-                              ).toFixed(0)}{" "}
-                              / u
+                              {new Intl.NumberFormat("nl-NL", {
+                                style: "currency",
+                                currency: "EUR",
+                              }).format(Number(trainer.price_per_hour))}
+                              {" "}/ u
                             </p>
                           </div>
 

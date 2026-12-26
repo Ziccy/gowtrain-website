@@ -9,15 +9,10 @@ import { supabase } from "@/lib/supabase-browser";
 
 type PeriodFilter = "this_month" | "last_month" | "this_year" | "all";
 
-type TrainerAccount = {
-  id: string;
-  name: string;
-};
 
 type EarningBooking = {
   id: string;
   player_name: string;
-  player_email: string;
   total_price_cents: number;
   commission_amount_cents: number;
   trainer_net_amount_cents: number;
@@ -39,8 +34,25 @@ type EarningBooking = {
 
 const monthNames = ["JAN", "FEB", "MRT", "APR", "MEI", "JUN", "JUL", "AUG", "SEP", "OKT", "NOV", "DEC"];
 
+function amsterdamPeriod(value: Date): {
+  year: number;
+  month: number;
+} {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Amsterdam",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(value);
+
+  return {
+    year: Number(parts.find((p) => p.type === "year")?.value),
+    month: Number(parts.find((p) => p.type === "month")?.value) - 1,
+  };
+}
+
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -54,39 +66,45 @@ function formatEuro(cents: number, currency = "eur"): string {
   }).format(cents / 100);
 }
 
-function getPayoutStatusBadge(payoutStatus: string, bookingStatus: string) {
-  if (payoutStatus === "paid") {
-    return <span className="bg-[#D6FF3F] px-2.5 py-1 font-display text-xs text-[#14171A]">✓ UITBETAALD</span>;
-  }
-  if (payoutStatus === "eligible" || payoutStatus === "processing") {
-    return <span className="bg-white px-2.5 py-1 font-display text-xs text-[#14171A]">⏱️ UITBETALING ONDERWEG</span>;
-  }
-  return <span className="bg-[#303438] px-2.5 py-1 font-display text-xs text-[#B9BEC2]">📅 GEPLAND (VOLGT NA LES)</span>;
+function getPayoutStatusBadge(payoutStatus: string) {
+  const label =
+    payoutStatus === "paid"
+      ? "TRANSFER GEREGISTREERD"
+      : payoutStatus === "processing"
+        ? "IN VERWERKING"
+        : payoutStatus === "eligible"
+          ? "IN AANMERKING VOOR TRANSFER"
+          : "TRANSFER NIET BEVESTIGD";
+
+  return (
+    <span className="bg-[#303438] px-2.5 py-1 font-display text-xs text-white">
+      {label}
+    </span>
+  );
 }
 
 export default function TrainerInkomstenPage() {
   const router = useRouter();
 
-  const [trainer, setTrainer] = useState<TrainerAccount | null>();
   const [bookings, setBookings] = useState<EarningBooking[]>([]);
   const [period, setPeriod] = useState<PeriodFilter>("this_month");
   
   // JAAR FILTER VOOR DE GRAFIEKEN
-  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
+  const [selectedYear, setSelectedYear] = useState(
+    () => amsterdamPeriod(new Date()).year
+  );
 
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string>("");
 
   useEffect(() => {
-    void loadInkomstenData();
-  }, []);
+    let active = true;
 
-  async function loadInkomstenData(): Promise<void> {
-    setLoading(true);
-    setErrorMessage("");
-
+    async function loadInkomstenData(): Promise<void> {
     try {
       const { data: { session } } = await supabase.auth.getSession();
+      if (!active) return;
+
       if (!session?.user) {
         router.replace("/trainer-login");
         return;
@@ -98,12 +116,13 @@ export default function TrainerInkomstenPage() {
         .eq("user_id", session.user.id)
         .single();
 
+      if (!active) return;
+
       if (trainerError || !trainerData) {
         setErrorMessage("Je trainerprofiel kon niet worden geladen.");
         return;
       }
 
-      setTrainer(trainerData as TrainerAccount);
 
       const { data: bookingData, error: bookingError } = await supabase
         .from("bookings")
@@ -111,7 +130,6 @@ export default function TrainerInkomstenPage() {
           `
             id,
             player_name,
-            player_email,
             total_price_cents,
             commission_amount_cents,
             trainer_net_amount_cents,
@@ -132,6 +150,8 @@ export default function TrainerInkomstenPage() {
         .in("status", ["confirmed", "completed"])
         .order("created_at", { ascending: false });
 
+      if (!active) return;
+
       if (bookingError) {
         setErrorMessage("Je inkomsten konden niet worden geladen.");
         return;
@@ -139,48 +159,48 @@ export default function TrainerInkomstenPage() {
 
       setBookings((bookingData ?? []) as unknown as EarningBooking[]);
     } catch {
-      setErrorMessage("Er is een fout opgetreden.");
+      if (active) setErrorMessage("Je inkomsten konden niet worden geladen.");
     } finally {
-      setLoading(false);
+      if (active) setLoading(false);
     }
-  }
+    }
+
+    void loadInkomstenData();
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   // BESCHIKBARE JAREN VERZAMELEN
   const availableYears = useMemo(() => {
-    const years = new Set<number>([new Date().getFullYear()]);
+    const years = new Set<number>([amsterdamPeriod(new Date()).year]);
     bookings.forEach((b) => {
-      if (b.created_at) years.add(new Date(b.created_at).getFullYear());
+      if (b.created_at) years.add(amsterdamPeriod(new Date(b.created_at)).year);
       const startsAt = b.availability_slots?.starts_at;
-      if (startsAt) years.add(new Date(startsAt).getFullYear());
+      if (startsAt) years.add(amsterdamPeriod(new Date(startsAt)).year);
     });
     return Array.from(years).sort().reverse();
   }, [bookings]);
 
   // GEFILERDE INKOMSTEN VOOR KAARTEN
   const filteredBookings = useMemo(() => {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
+    const current = amsterdamPeriod(new Date());
+    const currentIndex = current.year * 12 + current.month;
 
     return bookings.filter((b) => {
+      if (period === "all") return true;
+
       const startsAt = b.availability_slots?.starts_at;
-      const date = startsAt ? new Date(startsAt) : new Date(b.created_at);
+      if (!startsAt || !Number.isFinite(Date.parse(startsAt))) return false;
 
-      if (period === "this_month") {
-        return date.getFullYear() === currentYear && date.getMonth() === currentMonth;
-      }
-      if (period === "last_month") {
-        const lastMonthDate = new Date(currentYear, currentMonth - 1, 1);
-        return (
-          date.getFullYear() === lastMonthDate.getFullYear() &&
-          date.getMonth() === lastMonthDate.getMonth()
-        );
-      }
-      if (period === "this_year") {
-        return date.getFullYear() === currentYear;
-      }
+      const date = amsterdamPeriod(new Date(startsAt));
+      const index = date.year * 12 + date.month;
 
-      return true; // "all"
+      if (period === "this_month") return index === currentIndex;
+      if (period === "last_month") return index === currentIndex - 1;
+
+      return date.year === current.year;
     });
   }, [bookings, period]);
 
@@ -193,7 +213,7 @@ export default function TrainerInkomstenPage() {
     let upcomingCents = 0;
 
     filteredBookings.forEach((b) => {
-      const net = b.trainer_net_amount_cents || (b.total_price_cents - b.commission_amount_cents);
+      const net = b.trainer_net_amount_cents ?? (b.total_price_cents - b.commission_amount_cents);
       grossCents += b.total_price_cents || 0;
       commissionCents += b.commission_amount_cents || 0;
       netCents += net;
@@ -219,10 +239,10 @@ export default function TrainerInkomstenPage() {
     bookings.forEach((b) => {
       const startsAt = b.availability_slots?.starts_at;
       if (!startsAt) return;
-      const date = new Date(startsAt);
-      if (date.getFullYear() === selectedYear) {
-        monthlyData[date.getMonth()].netCents +=
-          b.trainer_net_amount_cents || (b.total_price_cents - b.commission_amount_cents);
+      const date = amsterdamPeriod(new Date(startsAt));
+      if (date.year === selectedYear) {
+        monthlyData[date.month].netCents +=
+          b.trainer_net_amount_cents ?? (b.total_price_cents - b.commission_amount_cents);
       }
     });
 
@@ -240,9 +260,9 @@ export default function TrainerInkomstenPage() {
 
     bookings.forEach((b) => {
       if (!b.created_at) return;
-      const date = new Date(b.created_at);
-      if (date.getFullYear() === selectedYear) {
-        monthlyData[date.getMonth()].count += 1;
+      const date = amsterdamPeriod(new Date(b.created_at));
+      if (date.year === selectedYear) {
+        monthlyData[date.month].count += 1;
       }
     });
 
@@ -254,7 +274,7 @@ export default function TrainerInkomstenPage() {
   function exportToCsv(): void {
     if (filteredBookings.length === 0) return;
 
-    const headers = ["Lesdatum", "Speler", "Sport", "Bruto Omzet", "GowTrain Commissie (5%)", "Netto Inkomsten", "Uitbetaalstatus"];
+    const headers = ["Lesdatum", "Speler", "Sport", "Bruto lesbedrag", "GowTrain commissie", "Trainersdeel", "Transferstatus"];
     const rows = filteredBookings.map((b) => [
       b.availability_slots?.starts_at ? formatDate(b.availability_slots.starts_at) : formatDate(b.created_at),
       `"${b.player_name}"`,
@@ -306,7 +326,7 @@ export default function TrainerInkomstenPage() {
             <div>
               <p className="font-display text-lg text-[#FF4B3E]">FINANCIEEL OVERZICHT</p>
               <h1 className="mt-3 font-display text-5xl leading-[0.83] sm:text-6xl lg:text-7xl">
-                INKOMSTEN &amp;<br />UITBETALINGEN.
+                INKOMSTEN &amp;<br />VERGOEDINGEN.
               </h1>
             </div>
 
@@ -335,7 +355,16 @@ export default function TrainerInkomstenPage() {
             </div>
           )}
 
-          {/* PERIODE FILTERS VOOR DE COUNTER CARDS */}
+          <p className="mt-6 max-w-3xl text-sm leading-relaxed text-[#B9BEC2]">
+            Dit overzicht toont indicatieve bedragen van bevestigde
+            en afgeronde trainingen. Een geregistreerde Stripe-transfer
+            is geen bevestiging van een bankuitbetaling.
+            Een vergoeding wordt niet eerder dan 24 uur na de geplande
+            afloop overgedragen. Een openstaande relevante klacht kan
+            de overdracht tijdelijk blokkeren.
+          </p>
+
+          {/* PERIODE FILTERS */}
           <div className="mt-8 flex flex-wrap gap-2">
             {(
               [
@@ -369,21 +398,21 @@ export default function TrainerInkomstenPage() {
             </div>
 
             <div className="border-2 border-[#FF4B3E] bg-[#FF4B3E] p-5 text-white shadow-[6px_6px_0_0_#D6FF3F]">
-              <p className="font-display text-xs opacity-90">COMMISSIE (5%)</p>
+              <p className="font-display text-xs opacity-90">GOWTRAIN-COMMISSIE</p>
               <p className="font-display text-3xl mt-2">- {formatEuro(totals.commissionCents)}</p>
               <p className="mt-1 text-[10px] opacity-80">Platformkosten</p>
             </div>
 
             <div className="border-2 border-white/40 bg-[#14171A] p-5 text-white shadow-[6px_6px_0_0_#FF4B3E]">
-              <p className="font-display text-xs text-[#D6FF3F]">GEPLAND (AANKOMEND)</p>
+              <p className="font-display text-xs text-[#D6FF3F]">TRANSFER NIET BEVESTIGD</p>
               <p className="font-display text-3xl mt-2 text-[#D6FF3F]">{formatEuro(totals.upcomingCents)}</p>
-              <p className="mt-1 text-[10px] text-[#B9BEC2]">Volgt na lesafhandeling</p>
+              <p className="mt-1 text-[10px] text-[#B9BEC2]">Inclusief nog te beoordelen bedragen</p>
             </div>
 
             <div className="border-2 border-[#D6FF3F] bg-[#D6FF3F] p-5 text-[#14171A] shadow-[6px_6px_0_0_#FF4B3E]">
-              <p className="font-display text-xs">REEDS UITBETAALD</p>
+              <p className="font-display text-xs">TRANSFER GEREGISTREERD</p>
               <p className="font-display text-3xl mt-2">{formatEuro(totals.paidOutCents)}</p>
-              <p className="mt-1 text-[10px] font-semibold">Op je bankrekening</p>
+              <p className="mt-1 text-[10px] font-semibold">Geen bankuitbetalingsbevestiging</p>
             </div>
           </div>
 
@@ -508,7 +537,7 @@ export default function TrainerInkomstenPage() {
                               ? formatDate(b.availability_slots.starts_at)
                               : formatDate(b.created_at)}
                           </span>
-                          {getPayoutStatusBadge(b.trainer_payout_status, b.status)}
+                          {getPayoutStatusBadge(b.trainer_payout_status)}
                         </div>
 
                         <p className="font-display text-2xl mt-1 text-white">{b.player_name}</p>
@@ -524,12 +553,12 @@ export default function TrainerInkomstenPage() {
                         </div>
 
                         <div className="text-right">
-                          <span className="block text-[10px] text-[#FF4B3E]">COMMISSIE (5%)</span>
+                          <span className="block text-[10px] text-[#FF4B3E]">COMMISSIE</span>
                           <span className="font-display text-lg text-[#FF4B3E]">- {formatEuro(b.commission_amount_cents)}</span>
                         </div>
 
                         <div className="text-right border-l border-white/20 pl-6">
-                          <span className="block text-[10px] text-[#D6FF3F]">NETTO ONTVANGEN</span>
+                          <span className="block text-[10px] text-[#D6FF3F]">TRAINERSDEEL</span>
                           <span className="font-display text-2xl text-[#D6FF3F]">{formatEuro(b.trainer_net_amount_cents)}</span>
                         </div>
                       </div>

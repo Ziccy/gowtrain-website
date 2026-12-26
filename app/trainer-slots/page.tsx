@@ -6,6 +6,7 @@ import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import { supabase } from "@/lib/supabase-browser";
+import { getAmsterdamDateInputs } from "@/lib/amsterdam-date-time";
 
 type SlotStatus = "available" | "held" | "booked" | "cancelled" | "completed";
 type ViewTab = "slots" | "packages";
@@ -52,6 +53,7 @@ type TrainerPackageItem = {
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -63,6 +65,7 @@ function formatDate(value: string): string {
 
 function formatShortDate(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -74,6 +77,7 @@ function formatShortDate(value: string): string {
 
 function formatTime(value: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(value));
@@ -126,7 +130,6 @@ export default function TrainerSlotsPage() {
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
   const [pendingCancelSlot, setPendingCancelSlot] = useState<Slot | null>();
-  const [pendingCancelPackage, setPendingCancelPackage] = useState<TrainerPackageItem | null>();
   const [updatingId, setUpdatingId] = useState<string | null>();
 
   const [errorMessage, setErrorMessage] = useState<string>("");
@@ -154,8 +157,7 @@ export default function TrainerSlotsPage() {
     const currentList = activeTab === "slots" ? slots : packages;
     currentList.forEach((item) => {
       if (item.starts_at) {
-        const date = new Date(item.starts_at);
-        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+        const key = getAmsterdamDateInputs(new Date(item.starts_at)).date.slice(0, 7);
         months.add(key);
       }
     });
@@ -168,8 +170,7 @@ export default function TrainerSlotsPage() {
         return false;
       }
       if (selectedMonth !== "all") {
-        const date = new Date(s.starts_at);
-        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+        const key = getAmsterdamDateInputs(new Date(s.starts_at)).date.slice(0, 7);
         if (key !== selectedMonth) return false;
       }
       return true;
@@ -182,8 +183,7 @@ export default function TrainerSlotsPage() {
       if (statusFilter === "booked" && p.is_active) return false;
 
       if (selectedMonth !== "all") {
-        const date = new Date(p.starts_at);
-        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+        const key = getAmsterdamDateInputs(new Date(p.starts_at)).date.slice(0, 7);
         if (key !== selectedMonth) return false;
       }
       return true;
@@ -233,7 +233,7 @@ export default function TrainerSlotsPage() {
       setTrainerAccount(trainer);
 
       // 1. Losse slots ophalen
-      const { data: slotData } = await supabase
+      const { data: slotData, error: slotError } = await supabase
         .from("availability_slots")
         .select(
           `
@@ -251,14 +251,17 @@ export default function TrainerSlotsPage() {
           `
         )
         .eq("trainer_id", trainer.id)
+        .is("package_id", null)
         .in("status", ["available", "held", "booked"])
         .gte("starts_at", new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString())
         .order("starts_at", { ascending: true });
 
-      setSlots((slotData ?? []) as unknown as Slot[]);
+      if (slotError) {
+        throw new Error("Losse tijdsloten konden niet worden geladen.");
+      }
 
       // 2. Lespakketten ophalen
-      const { data: packageData } = await supabase
+      const { data: packageData, error: packageError } = await supabase
         .from("trainer_packages")
         .select(
           `
@@ -280,6 +283,11 @@ export default function TrainerSlotsPage() {
         .eq("trainer_id", trainer.id)
         .order("created_at", { ascending: false });
 
+      if (packageError) {
+        throw new Error("Lespakketten konden niet worden geladen.");
+      }
+
+      setSlots((slotData ?? []) as unknown as Slot[]);
       setPackages((packageData ?? []) as unknown as TrainerPackageItem[]);
     } catch {
       showError("De gegevens konden niet worden geladen.");
@@ -297,7 +305,6 @@ export default function TrainerSlotsPage() {
 
   function openSlotCancelConfirmation(slot: Slot): void {
     clearMessages();
-    setPendingCancelPackage(null);
     setPendingCancelSlot(slot);
 
     window.setTimeout(() => {
@@ -306,23 +313,14 @@ export default function TrainerSlotsPage() {
     }, 50);
   }
 
-  function openPackageCancelConfirmation(pkg: TrainerPackageItem): void {
-    clearMessages();
-    setPendingCancelSlot(null);
-    setPendingCancelPackage(pkg);
-
-    window.setTimeout(() => {
-      cancelConfirmationRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      cancelConfirmationRef.current?.focus();
-    }, 50);
-  }
 
   function closeCancelConfirmation(): void {
     setPendingCancelSlot(null);
-    setPendingCancelPackage(null);
   }
 
   async function cancelSlot(slot: Slot): Promise<void> {
+    if (updatingId) return;
+
     if (slot.status !== "available") {
       showError("Alleen beschikbare slots kunnen worden geannuleerd.");
       setPendingCancelSlot(null);
@@ -353,30 +351,6 @@ export default function TrainerSlotsPage() {
     }
   }
 
-  async function cancelPackage(pkg: TrainerPackageItem): Promise<void> {
-    setUpdatingId(pkg.id);
-    clearMessages();
-
-    try {
-      const { error } = await supabase
-        .from("trainer_packages")
-        .delete()
-        .eq("id", pkg.id);
-
-      if (error) {
-        showError("Het lespakket kon niet worden geannuleerd.");
-        return;
-      }
-
-      setPendingCancelPackage(null);
-      setSuccessMessage(`Lespakket '${pkg.title}' is geannuleerd en verwijderd van je profiel.`);
-      await loadData(false);
-    } catch {
-      showError("Het lespakket kon niet worden geannuleerd.");
-    } finally {
-      setUpdatingId(null);
-    }
-  }
 
   if (loading) {
     return (
@@ -407,7 +381,7 @@ export default function TrainerSlotsPage() {
             <div>
               <p className="font-display text-lg text-[#FF4B3E]">BESCHIKBAARHEID &amp; AANBOD</p>
               <h1 className="mt-3 font-display text-5xl leading-[0.83] sm:text-6xl lg:text-7xl">
-                MIJN SLOTS &amp; PAKKETEN.
+                MIJN SLOTS &amp; PAKKETTEN.
               </h1>
             </div>
 
@@ -453,28 +427,17 @@ export default function TrainerSlotsPage() {
               <p className="mt-2 text-sm">{formatDate(pendingCancelSlot.starts_at)} om {formatTime(pendingCancelSlot.starts_at)} uur wordt verwijderd uit je agenda.</p>
               <div className="mt-5 flex gap-3">
                 <button type="button" onClick={closeCancelConfirmation} className="border-2 border-white px-5 py-3 font-display text-sm text-white hover:bg-white hover:text-[#14171A]">TERUG</button>
-                <button type="button" onClick={() => void cancelSlot(pendingCancelSlot)} className="bg-[#14171A] px-5 py-3 font-display text-sm text-white hover:bg-white hover:text-[#14171A]">JA, ANNULEER SLOT</button>
+                <button type="button" disabled={Boolean(updatingId)} onClick={() => void cancelSlot(pendingCancelSlot)} className="bg-[#14171A] px-5 py-3 font-display text-sm text-white disabled:opacity-50">JA, ANNULEER SLOT</button>
               </div>
             </section>
           )}
 
-          {/* CONFIRMATION BANNER VOOR PAKKET ANNULEREN */}
-          {pendingCancelPackage && (
-            <section ref={cancelConfirmationRef} tabIndex={-1} className="mt-8 border-2 border-[#FF4B3E] bg-[#FF4B3E] p-5 text-white outline-none shadow-[8px_8px_0_0_#14171A]">
-              <p className="font-display text-3xl">LESPAKKET ANNULEREN?</p>
-              <p className="mt-2 text-sm">Lespakket '{pendingCancelPackage.title}' wordt geannuleerd en verwijderd van je profiel.</p>
-              <div className="mt-5 flex gap-3">
-                <button type="button" onClick={closeCancelConfirmation} className="border-2 border-white px-5 py-3 font-display text-sm text-white hover:bg-white hover:text-[#14171A]">TERUG</button>
-                <button type="button" onClick={() => void cancelPackage(pendingCancelPackage)} className="bg-[#14171A] px-5 py-3 font-display text-sm text-white hover:bg-white hover:text-[#14171A]">JA, ANNULEER PAKKET</button>
-              </div>
-            </section>
-          )}
 
           {/* TAB SWITCHER */}
-          <div className="mt-8 flex gap-3 border-b-2 border-white/20 pb-4">
+          <div className="mt-8 flex flex-wrap gap-3 border-b-2 border-white/20 pb-4">
             <button
               type="button"
-              onClick={() => { clearMessages(); setActiveTab("slots"); setStatusFilter("all"); }}
+              onClick={() => { clearMessages(); closeCancelConfirmation(); setActiveTab("slots"); setStatusFilter("all"); setSelectedMonth("all"); }}
               className={`border-2 px-6 py-3 font-display text-lg transition ${
                 activeTab === "slots"
                   ? "border-[#D6FF3F] bg-[#D6FF3F] text-[#14171A] shadow-[4px_4px_0_0_#FF4B3E]"
@@ -486,7 +449,7 @@ export default function TrainerSlotsPage() {
 
             <button
               type="button"
-              onClick={() => { clearMessages(); setActiveTab("packages"); setStatusFilter("all"); }}
+              onClick={() => { clearMessages(); closeCancelConfirmation(); setActiveTab("packages"); setStatusFilter("all"); setSelectedMonth("all"); }}
               className={`border-2 px-6 py-3 font-display text-lg transition ${
                 activeTab === "packages"
                   ? "border-[#D6FF3F] bg-[#D6FF3F] text-[#14171A] shadow-[4px_4px_0_0_#FF4B3E]"
@@ -557,7 +520,7 @@ export default function TrainerSlotsPage() {
                       statusFilter === "booked" ? "bg-[#D6FF3F] text-[#14171A] border-[#D6FF3F]" : "text-white border-white/30"
                     }`}
                   >
-                    GEPAUZEERD / GEBOEKT
+                    NIET ACTIEF
                   </button>
                 </>
               )}
@@ -574,8 +537,12 @@ export default function TrainerSlotsPage() {
                   <option value="all">ALLE MAANDEN</option>
                   {monthOptions.map((mKey) => {
                     const [year, month] = mKey.split("-");
-                    const date = new Date(Number(year), Number(month) - 1, 1);
-                    const label = new Intl.DateTimeFormat("nl-NL", { month: "long", year: "numeric" }).format(date).toUpperCase();
+                    const date = new Date(Date.UTC(Number(year), Number(month) - 1, 1, 12));
+                    const label = new Intl.DateTimeFormat("nl-NL", {
+                      timeZone: "Europe/Amsterdam",
+                      month: "long",
+                      year: "numeric",
+                    }).format(date).toUpperCase();
                     return <option key={mKey} value={mKey}>{label}</option>;
                   })}
                 </select>
@@ -668,7 +635,6 @@ export default function TrainerSlotsPage() {
               ) : (
                 <div className="grid gap-6 md:grid-cols-2">
                   {filteredPackages.map((pkg) => {
-                    const isUpdating = updatingId === pkg.id;
 
                     return (
                       <article key={pkg.id} className="border-2 border-[#D6FF3F] bg-white p-3 text-[#14171A] shadow-[6px_6px_0_0_#D6FF3F]">
@@ -683,13 +649,13 @@ export default function TrainerSlotsPage() {
                               </div>
 
                               <span className={`px-2.5 py-1 font-display text-xs ${pkg.is_active ? "bg-[#D6FF3F] text-[#14171A]" : "bg-[#303438] text-white"}`}>
-                                {pkg.is_active ? "ACTIEF" : "GEPAUZEERD / GEBOEKT"}
+                                {pkg.is_active ? "ACTIEF" : "NIET ACTIEF"}
                               </span>
                             </div>
 
                             <div className="mt-5 border-y border-white/20 py-4 space-y-1.5 text-xs text-[#B9BEC2]">
                               <p>🗓️ <strong>Start:</strong> {formatShortDate(pkg.starts_at)} om {formatTime(pkg.starts_at)} uur</p>
-                              <p>⏳ <strong>Duur:</strong> {pkg.duration_minutes} min per les ({pkg.lesson_count} weken)</p>
+                              <p><strong>Duur:</strong> {pkg.duration_minutes} min per training · {pkg.lesson_count} trainingen</p>
                               <p>💰 <strong>Totaalprijs:</strong> <span className="text-[#D6FF3F] font-display text-lg">{formatEuro(pkg.price_cents)}</span> (incl. baanhuur)</p>
                             </div>
                           </div>
@@ -702,14 +668,12 @@ export default function TrainerSlotsPage() {
                               WIJZIG PAKKET
                             </Link>
 
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() => openPackageCancelConfirmation(pkg)}
-                              className="bg-[#FF4B3E] px-4 py-3.5 font-display text-sm text-white transition hover:bg-white hover:!text-[#14171A] disabled:opacity-60"
+                            <Link
+                              href="/support"
+                              className="flex items-center justify-center border-2 border-white/30 px-4 py-3.5 text-center font-display text-sm text-white hover:border-[#D6FF3F]"
                             >
-                              {isUpdating ? "..." : "ANNULEER PAKKET"}
-                            </button>
+                              PAKKETBEHEER VIA SUPPORT
+                            </Link>
                           </div>
 
                         </div>

@@ -32,7 +32,7 @@ const issueOptions: Array<{
     value: "weather",
     label: "SLECHT WEER",
     description:
-      "De training kon niet doorgaan door regen, wind of weersomstandigheden.",
+      "Probeer de training eerst te verplaatsen. Meld het hier als dat niet mogelijk is."
   },
   {
     value: "court_unavailable",
@@ -194,9 +194,10 @@ export default function TrainerBookingIssueModal({
           id="trainer-issue-help"
           className="mt-4 text-xs leading-relaxed text-[#B9BEC2]"
         >
-          Melden kan vanaf de start van de les tot 24 uur daarna.
-          Een melding is geen besluit over schuld, terugbetaling of
-          trainervergoeding. De speler wordt neutraal geïnformeerd.
+          Melden kan vanaf de geplande start tot 24 uur na
+          de geplande afloop van de training.
+          Een melding is geen besluit over schuld,
+          terugbetaling of trainervergoeding.
         </p>
       </div>
 

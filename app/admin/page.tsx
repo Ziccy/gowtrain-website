@@ -11,96 +11,123 @@ export default function AdminHubPage() {
   const router = useRouter();
 
   const [adminName, setAdminName] = useState<string>("");
-  const [pendingTrainersCount, setPendingTrainersCount] = useState<number>(0);
-  const [openIssuesCount, setOpenIssuesCount] = useState<number>(0);
-  const [activeVenuesCount, setActiveVenuesCount] = useState<number>(0);
-  const [totalReviewsCount, setTotalReviewsCount] = useState<number>(0);
+  const [pendingTrainersCount, setPendingTrainersCount] = useState<number | null>(null);
+  const [openIssuesCount, setOpenIssuesCount] = useState<number | null>(null);
+  const [activeVenuesCount, setActiveVenuesCount] = useState<number | null>(null);
+  const [totalReviewsCount, setTotalReviewsCount] = useState<number | null>(null);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string>("");
 
   useEffect(() => {
-    void verifyAdminAndLoadStats();
-  }, []);
+    let active = true;
 
-  async function verifyAdminAndLoadStats(): Promise<void> {
-    setLoading(true);
-    setErrorMessage("");
+    async function verifyAdminAndLoadStats(): Promise<void> {
+      try {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
 
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+        if (!active) return;
 
-      if (!session?.user) {
-        router.replace("/speler-login");
-        return;
-      }
+        if (userError || !user) {
+          router.replace("/trainer-login");
+          return;
+        }
 
-      // 1. Controleer adminrol.
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("role, full_name")
-        .eq("id", session.user.id)
-        .maybeSingle();
+        const { data: profile, error: profileError } =
+          await supabase
+            .from("profiles")
+            .select("role, full_name")
+            .eq("id", user.id)
+            .maybeSingle();
 
-      if (profileError || profile?.role !== "admin") {
-        await supabase.auth.signOut();
-        router.replace("/speler-login");
-        return;
-      }
+        if (!active) return;
 
-      setAdminName(
-        profile.full_name ||
-          session.user.email?.split("@")[0] ||
+        if (profileError) {
+          setErrorMessage("Je beheerprofiel kon niet worden gecontroleerd.");
+          return;
+        }
+
+        if (profile?.role !== "admin") {
+          router.replace("/trainer-login");
+          return;
+        }
+
+        setAdminName(
+          profile.full_name?.trim() ||
+          user.email?.split("@")[0] ||
           "ADMIN"
-      );
-
-      // 2. Wachtende trainers tellen.
-      const { count: pendingCount } = await supabase
-        .from("trainers")
-        .select("id", { count: "exact", head: true })
-        .eq("approval_status", "pending");
-
-      setPendingTrainersCount(pendingCount ?? 0);
-
-      // 3. Openstaande issues tellen.
-      const { count: issuesCount } = await supabase
-        .from("booking_issues")
-        .select("id", { count: "exact", head: true })
-        .eq("status", "open");
-
-      setOpenIssuesCount(issuesCount ?? 0);
-
-      // 4. Actieve locaties tellen.
-      const { count: venuesCount } = await supabase
-        .from("venues")
-        .select("id", { count: "exact", head: true })
-        .eq("is_active", true);
-
-      setActiveVenuesCount(venuesCount ?? 0);
-
-      // 5. Totaal aantal reviews tellen.
-      const {
-        count: reviewsCount,
-        error: reviewsCountError,
-      } = await supabase
-        .from("trainer_reviews")
-        .select("id", { count: "exact", head: true });
-
-      if (reviewsCountError || reviewsCount === null) {
-        throw new Error(
-          "Het aantal reviews kon niet worden bevestigd."
         );
-      }
 
-      setTotalReviewsCount(reviewsCount);
-    } catch {
-      setErrorMessage("Het admin overzicht kon niet worden geladen.");
-    } finally {
-      setLoading(false);
+        const [trainers, issues, venues, reviews] =
+          await Promise.all([
+            supabase
+              .from("trainers")
+              .select("id", { count: "exact", head: true })
+              .eq("approval_status", "pending"),
+
+            supabase
+              .from("booking_issues")
+              .select("id", { count: "exact", head: true })
+              .in("status", ["open", "in_review"]),
+
+            supabase
+              .from("venues")
+              .select("id", { count: "exact", head: true })
+              .eq("is_active", true),
+
+            supabase
+              .from("trainer_reviews")
+              .select("id", { count: "exact", head: true }),
+          ]);
+
+        if (!active) return;
+
+        const readCount = (result: {
+          count: number | null;
+          error: unknown;
+        }): number | null =>
+          !result.error &&
+          typeof result.count === "number" &&
+          Number.isSafeInteger(result.count) &&
+          result.count >= 0
+            ? result.count
+            : null;
+
+        const counts = [
+          readCount(trainers),
+          readCount(issues),
+          readCount(venues),
+          readCount(reviews),
+        ];
+
+        setPendingTrainersCount(counts[0]);
+        setOpenIssuesCount(counts[1]);
+        setActiveVenuesCount(counts[2]);
+        setTotalReviewsCount(counts[3]);
+
+        if (counts.some((count) => count === null)) {
+          setErrorMessage(
+            "Niet alle aantallen konden worden bevestigd. Open het betreffende overzicht voor controle."
+          );
+        }
+      } catch {
+        if (active) {
+          setErrorMessage("Het beheeroverzicht kon niet worden geladen.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
     }
-  }
+
+    void verifyAdminAndLoadStats();
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   if (loading) {
     return (
@@ -116,6 +143,24 @@ export default function AdminHubPage() {
           <p className="mt-4 font-display text-sm tracking-widest text-[#FF4B3E]">
             ADMIN HUB LADEN...
           </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!adminName) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#14171A] p-6 text-white">
+        <div className="max-w-lg text-center">
+          <p role="alert">
+            {errorMessage || "Je beheeraccount wordt gecontroleerd."}
+          </p>
+          <Link
+            href="/trainer-login"
+            className="mt-5 inline-block font-display text-[#D6FF3F]"
+          >
+            NAAR INLOGGEN
+          </Link>
         </div>
       </main>
     );
@@ -178,7 +223,11 @@ export default function AdminHubPage() {
                       01 / TRAINERS
                     </p>
 
-                    {pendingTrainersCount > 0 ? (
+                    {pendingTrainersCount === null ? (
+                      <span className="font-display text-xs text-[#B9BEC2]">
+                        ONBEKEND
+                      </span>
+                    ) : pendingTrainersCount > 0 ? (
                       <span className="animate-pulse bg-[#FF4B3E] px-3 py-1 font-display text-xs text-white">
                         {pendingTrainersCount} WACHTEND
                       </span>
@@ -224,13 +273,17 @@ export default function AdminHubPage() {
                       02 / MELDINGEN
                     </p>
 
-                    {openIssuesCount > 0 ? (
+                    {openIssuesCount === null ? (
+                      <span className="font-display text-xs text-[#B9BEC2]">
+                        ONBEKEND
+                      </span>
+                    ) : openIssuesCount > 0 ? (
                       <span className="bg-[#FF4B3E] px-3 py-1 font-display text-xs text-white">
-                        {openIssuesCount} OPEN
+                        {openIssuesCount} ACTIEF
                       </span>
                     ) : (
                       <span className="border border-white/30 px-3 py-1 font-display text-xs text-[#B9BEC2]">
-                        GEEN ISSUES
+                        GEEN ACTIEVE MELDINGEN
                       </span>
                     )}
                   </div>
@@ -270,7 +323,7 @@ export default function AdminHubPage() {
                       03 / LOCATIES
                     </p>
                     <span className="bg-[#D6FF3F] px-3 py-1 font-display text-xs text-[#14171A]">
-                      {activeVenuesCount} ACTIEF
+                      {activeVenuesCount === null ? "ONBEKEND" : `${activeVenuesCount} ACTIEF`}
                     </span>
                   </div>
 
@@ -309,7 +362,7 @@ export default function AdminHubPage() {
                       04 / REVIEWS
                     </p>
                     <span className="border border-white/30 px-3 py-1 font-display text-xs text-[#B9BEC2]">
-                      {totalReviewsCount} REVIEWS
+                      {totalReviewsCount === null ? "ONBEKEND" : `${totalReviewsCount} REVIEWS`}
                     </span>
                   </div>
 
@@ -320,8 +373,8 @@ export default function AdminHubPage() {
                   </h2>
 
                   <p className="mt-4 text-sm leading-relaxed text-[#B9BEC2]">
-                    Beheer geschreven beoordelingen, controleer de kwaliteit
-                    en verwijder eventuele ongewenste reviews.
+                    Controleer beoordelingen en beheer de openbare
+                    zichtbaarheid volgens het moderatiebeleid.
                   </p>
                 </div>
 
@@ -400,9 +453,9 @@ export default function AdminHubPage() {
       </h2>
 
       <p className="mt-4 text-sm leading-relaxed text-[#B9BEC2]">
-        Bekijk verwijderverzoeken, uitvoerfasen en externe afhandeltaken.
-Wijs opvolging aan jezelf toe en plan een hercontrole. Geen
-geforceerde verwijdering of automatische herstart.
+        Beoordeel verwijderverzoeken, controleer de uitvoervoortgang
+        en beheer de noodzakelijke opvolging van interne en externe
+        afhandeltaken.
       </p>
     </div>
 

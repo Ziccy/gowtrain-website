@@ -126,9 +126,6 @@ export default function TrainerProfielBewerkenPage() {
       .slice(0, 8);
   }, [locationQuery]);
 
-  useEffect(() => {
-    void fetchProfile();
-  }, []);
 
   function clearMessages(): void {
     setErrorMessage("");
@@ -140,12 +137,14 @@ export default function TrainerProfielBewerkenPage() {
     setErrorMessage(message);
   }
 
-  async function fetchProfile(): Promise<void> {
-    setLoading(true);
-    clearMessages();
+  useEffect(() => {
+    let active = true;
 
+    async function fetchProfile(): Promise<void> {
     try {
       const { data: { session } } = await supabase.auth.getSession();
+
+      if (!active) return;
 
       if (!session?.user) {
         router.replace("/trainer-login");
@@ -154,9 +153,10 @@ export default function TrainerProfielBewerkenPage() {
 
       const { data: { user }, error: userError } = await supabase.auth.getUser();
 
-      if (userError || !user) {
-        await supabase.auth.signOut();
-        router.replace("/trainer-login");
+      if (!active) return;
+
+      if (userError || !user || user.id !== session.user.id) {
+        setErrorMessage("Je account kon niet worden gecontroleerd. Probeer het opnieuw.");
         return;
       }
 
@@ -183,8 +183,10 @@ export default function TrainerProfielBewerkenPage() {
         .eq("user_id", user.id)
         .single();
 
+      if (!active) return;
+
       if (error || !data) {
-        showError("Je trainerprofiel kon niet worden geladen.");
+        setErrorMessage("Je trainerprofiel kon niet worden geladen.");
         return;
       }
 
@@ -201,16 +203,23 @@ export default function TrainerProfielBewerkenPage() {
       setRadiusKm(profile.radius_km ?? 25);
       setPrice(
         profile.price_per_hour !== null && profile.price_per_hour !== undefined
-          ? String(Number(profile.price_per_hour).toFixed(0))
+          ? Number(profile.price_per_hour).toFixed(2)
           : ""
       );
       setImageUrl(profile.image_url ?? null);
     } catch {
-      showError("Je trainerprofiel kon niet worden geladen.");
+      if (active) setErrorMessage("Je trainerprofiel kon niet worden geladen.");
     } finally {
-      setLoading(false);
+      if (active) setLoading(false);
     }
-  }
+    }
+
+    void fetchProfile();
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   function handleLocationInput(value: string): void {
     clearMessages();
@@ -240,8 +249,8 @@ export default function TrainerProfielBewerkenPage() {
       return;
     }
 
-    if (!file.type.startsWith("image/")) {
-      showError("Kies een geldig afbeeldingsbestand.");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      showError("Kies een JPG-, PNG- of WebP-afbeelding.");
       return;
     }
 
@@ -255,11 +264,12 @@ export default function TrainerProfielBewerkenPage() {
     setUploadingPhoto(true);
 
     try {
-      const originalExtension = file.name.split(".").pop()?.toLowerCase();
       const extension =
-        originalExtension && /^[a-z0-9]+$/.test(originalExtension)
-          ? originalExtension
-          : "jpg";
+        file.type === "image/png"
+          ? "png"
+          : file.type === "image/webp"
+            ? "webp"
+            : "jpg";
 
       const filePath = `${trainerId}/${Date.now()}.${extension}`;
 
@@ -330,7 +340,7 @@ export default function TrainerProfielBewerkenPage() {
     }
 
     const priceNumber = Number(price.replace(",", "."));
-    if (Number.isNaN(priceNumber) || priceNumber <= 0) {
+    if (!Number.isFinite(priceNumber) || priceNumber <= 0) {
       showError("Vul een geldig standaardtarief in.");
       return;
     }
@@ -360,11 +370,11 @@ export default function TrainerProfielBewerkenPage() {
         .eq("id", trainerId);
 
       if (error) {
-        showError("Je profiel kon niet worden opgeslagen.");
+        showError("Je profiel kon niet worden opgeslagen. Controleer je gegevens, specialisatie en biografie. Ongepaste inhoud kan worden geweigerd.");
         return;
       }
 
-      setSuccessMessage("Je trainerprofiel is opgeslagen! Spelers zien je wijzigingen direct.");
+      setSuccessMessage("Je trainerprofiel is opgeslagen.");
     } catch {
       showError("Je profiel kon niet worden opgeslagen.");
     } finally {
@@ -568,7 +578,7 @@ export default function TrainerProfielBewerkenPage() {
                     className="w-full border-2 border-white/25 bg-transparent px-4 py-4 text-white outline-none transition placeholder:text-[#8A8F94] focus:border-[#D6FF3F]"
                   />
                   <p className="mt-2 text-xs text-[#8A8F94]">
-                    Dit wordt direct getoond op jouw trainerkaart in de zoekresultaten.
+                    Deze tekst wordt gebruikt op je openbare trainerkaart.
                   </p>
                 </div>
               </div>
@@ -632,7 +642,7 @@ export default function TrainerProfielBewerkenPage() {
                 </div>
 
                 <fieldset className="mt-7">
-                  <legend className="font-display text-base text-[#D6FF3F]">WERKGEBIED / STRADIUS</legend>
+                  <legend className="font-display text-base text-[#D6FF3F]">WERKGEBIED / STRAAL</legend>
 
                   <div className="mt-3 flex flex-wrap gap-2">
                     {radiusOptions.map((radius) => (
@@ -676,7 +686,7 @@ export default function TrainerProfielBewerkenPage() {
                       type="number"
                       inputMode="decimal"
                       min="1"
-                      step="0.5"
+                      step="0.01"
                       value={price}
                       onChange={(event) => {
                         clearMessages();
@@ -688,7 +698,7 @@ export default function TrainerProfielBewerkenPage() {
                   </div>
 
                   <p className="mt-2 text-xs leading-relaxed text-[#8A8F94]">
-                    💡 GowTrain inhoudt automatisch 5% commissie per geboekte les. Je kunt de totaalprijs per los tijdslot (inclusief baanhuur) later nog aanpassen.
+                    De standaardcommissie bedraagt 5%, tenzij anders afgesproken. Je kunt per training een totaalprijs inclusief baanhuur instellen.
                   </p>
                 </div>
               </div>
@@ -722,7 +732,7 @@ export default function TrainerProfielBewerkenPage() {
             {/* OPSLAAN */}
             <div className="flex flex-col justify-between gap-5 border-t-2 border-white/20 pt-8 sm:flex-row sm:items-center">
               <p className="max-w-xl text-xs leading-relaxed text-[#B9BEC2]">
-                Wijzigingen worden direct zichtbaar op jouw openbare trainerprofiel.
+                Je profiel is openbaar wanneer het is goedgekeurd en actief is.
               </p>
 
               <button
