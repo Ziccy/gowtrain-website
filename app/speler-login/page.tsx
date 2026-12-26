@@ -41,9 +41,6 @@ function SpelerLoginContent() {
     ? `/speler-worden?redirectTo=${encodeURIComponent(safeRedirectTo)}`
     : "/speler-worden";
 
-  useEffect(() => {
-    void checkExistingSession();
-  }, []);
 
   function redirectAfterLogin(): void {
     router.replace(safeRedirectTo ?? "/mijn-boekingen");
@@ -104,45 +101,81 @@ function SpelerLoginContent() {
     return false;
   }
 
-  async function checkExistingSession(): Promise<void> {
-    const { data: { session } } = await supabase.auth.getSession();
+  useEffect(() => {
+    let active = true;
 
-    if (!session?.user) {
-      setCheckingSession(false);
-      return;
+    async function checkExistingSession(): Promise<void> {
+      try {
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
+
+        if (!active) return;
+
+        if (sessionError) {
+          setErrorMessage("Je account kon niet worden gecontroleerd.");
+          return;
+        }
+
+        if (!session?.user) return;
+
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (!active) return;
+
+        if (userError || !user || user.id !== session.user.id) {
+          setErrorMessage("Je account kon niet worden bevestigd. Log opnieuw in.");
+          return;
+        }
+
+        const { data: profile, error } = await supabase
+          .from("profiles")
+          .select("role")
+          .eq("id", user.id)
+          .maybeSingle();
+
+        if (!active) return;
+
+        if (error || !profile) {
+          setErrorMessage("Je accountprofiel kon niet worden gecontroleerd.");
+          return;
+        }
+
+        if (profile.role === "player") {
+          router.replace(safeRedirectTo ?? "/mijn-boekingen");
+          return;
+        }
+
+        if (profile.role === "trainer") {
+          router.replace("/trainer-dashboard");
+          return;
+        }
+
+        if (profile.role === "admin") {
+          router.replace("/admin");
+          return;
+        }
+
+        setErrorMessage("Je accountrol kon niet worden vastgesteld. Neem contact op met GowTrain.");
+      } catch {
+        if (active) {
+          setErrorMessage("Je account kon tijdelijk niet worden gecontroleerd.");
+        }
+      } finally {
+        if (active) setCheckingSession(false);
+      }
     }
 
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    void checkExistingSession();
 
-    if (userError || !user) {
-      await supabase.auth.signOut();
-      setCheckingSession(false);
-      return;
-    }
-
-    const result = await getPlayerRole(user.id);
-
-    if (result === "player") {
-      redirectAfterLogin();
-      return;
-    }
-
-    if (result === "trainer") {
-      await supabase.auth.signOut();
-      setErrorMessage(
-        "Dit is een traineraccount. Gebruik de trainerlogin om in te loggen."
-      );
-    }
-
-    if (result === "admin") {
-      await supabase.auth.signOut();
-      setErrorMessage(
-        "Dit is een beheerderaccount. Gebruik de adminomgeving om in te loggen."
-      );
-    }
-
-    setCheckingSession(false);
-  }
+    return () => {
+      active = false;
+    };
+  }, [router, safeRedirectTo]);
 
   async function handleLogin(): Promise<void> {
     clearMessages();
@@ -335,7 +368,7 @@ function SpelerLoginContent() {
                   JOUW TRAINING. JOUW MOMENT.
                 </p>
                 <p className="mt-2 max-w-sm leading-relaxed text-[#B9BEC2]">
-                  Bekijk al je aanvragen en geplande trainingen direct op één centrale plek.
+                  Bekijk al je reserveringen en geplande trainingen op één centrale plek.
                 </p>
               </div>
             ) : null}

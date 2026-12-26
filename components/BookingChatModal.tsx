@@ -7,6 +7,7 @@ import {
   type FormEvent,
 } from "react";
 
+import Link from "next/link";
 import { supabase } from "@/lib/supabase-browser";
 
 type ChatMessage = {
@@ -506,7 +507,7 @@ function BookingChatSession({
 
       if (!allowed) {
         setSendError(
-          "Versturen is niet meer toegestaan. Je kunt bestaande berichten nog teruglezen."
+          "Je kunt momenteel geen berichten versturen in dit gesprek. Je kunt bestaande berichten nog teruglezen."
         );
         return;
       }
@@ -527,7 +528,7 @@ function BookingChatSession({
         if (error.code === "42501") {
           setCanSend(false);
           setSendError(
-            "Versturen is niet toegestaan. De boekingsstatus of lestijd kan inmiddels veranderd zijn."
+            "Dit bericht is niet toegestaan. Controleer je tekst en houd rekening met de boekingsstatus, lestijd en eventuele chatblokkeringen."
           );
         } else {
           /*
@@ -622,6 +623,14 @@ function BookingChatSession({
               ✕
             </button>
           </div>
+          <Link
+            href="/support"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 inline-flex text-xs font-semibold text-[#D6FF3F] underline underline-offset-4"
+          >
+            Ongepast gedrag of een bericht melden
+          </Link>
         </div>
 
         {/* BERICHTEN */}
@@ -714,8 +723,10 @@ function BookingChatSession({
               ALLEEN TERUGLEZEN
             </p>
             <p className="mt-1 text-xs leading-relaxed text-[#B9BEC2]">
-              Versturen kan alleen bij een betaalde, bevestigde boeking
-              tot het einde van de les.
+              Versturen is momenteel niet mogelijk. Dit kan
+              samenhangen met de boekingsstatus, het einde van
+              de training of een chatblokkering. Je kunt bestaande
+              berichten nog teruglezen.
             </p>
           </div>
         ) : (

@@ -102,7 +102,7 @@ export default function BookingIssueModal({
     onSubmitted();
   } catch {
     setErrorMessage(
-      "De verbinding is onderbroken. Je melding kan al opgeslagen zijn. Opnieuw versturen maakt geen tweede open melding aan."
+      "De verbinding is onderbroken. Je melding kan al zijn opgeslagen. Neem bij twijfel contact op met GowTrain."
     );
   } finally {
     setSubmitting(false);
@@ -111,16 +111,21 @@ export default function BookingIssueModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg border-2 border-[#FF4B3E] bg-[#14171A] text-white shadow-[10px_10px_0_0_#D6FF3F]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="booking-issue-title"
+        className="max-h-[90dvh] w-full max-w-lg overflow-y-auto border-2 border-[#FF4B3E] bg-[#14171A] text-white shadow-[10px_10px_0_0_#D6FF3F]"
+      >
         
         {/* HEADER */}
         <div className="border-b-2 border-white/20 p-5">
           <div className="flex items-start justify-between gap-4">
             <div>
               <span className="bg-[#FF4B3E] px-2.5 py-0.5 font-display text-[10px] text-white uppercase">
-                GOWTRAIN GARANTIE
+                GOWTRAIN SUPPORT
               </span>
-              <h3 className="font-display text-2xl text-white mt-1">
+              <h3 id="booking-issue-title" className="font-display text-2xl text-white mt-1">
                 PROBLEEM MELDEN
               </h3>
               <p className="text-xs text-[#B9BEC2] mt-1">
@@ -132,6 +137,7 @@ export default function BookingIssueModal({
               type="button"
               disabled={submitting}
               onClick={onClose}
+              aria-label="Probleemmelding sluiten"
               className="flex h-9 w-9 shrink-0 items-center justify-center border-2 border-white font-display text-lg text-white hover:bg-[#FF4B3E] transition"
             >
               ✕
@@ -141,6 +147,13 @@ export default function BookingIssueModal({
 
         {/* FORM */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <p className="text-xs leading-relaxed text-[#B9BEC2]">
+            Meld hier een probleem met de uitvoering van je training.
+            Dit kan vanaf de geplande aanvang tot 24 uur na de
+            geplande afloop. GowTrain beoordeelt je melding.
+            Een melding betekent niet automatisch dat je een
+            terugbetaling ontvangt.
+          </p>
           <div>
             <label className="block font-display text-xs text-[#D6FF3F] mb-2 uppercase">
               Wat is er gebeurd?
@@ -154,6 +167,7 @@ export default function BookingIssueModal({
                     key={reason.id}
                     type="button"
                     disabled={submitting}
+                    aria-pressed={isSelected}
                     onClick={() => setSelectedReason(reason.id)}
                     className={`w-full border-2 p-3 text-left font-display text-xs transition select-none flex items-center justify-between ${
                       isSelected
@@ -170,10 +184,11 @@ export default function BookingIssueModal({
           </div>
 
           <div>
-            <label className="block font-display text-xs text-[#D6FF3F] mb-1 uppercase">
+            <label htmlFor="booking-issue-details" className="block font-display text-xs text-[#D6FF3F] mb-1 uppercase">
               Licht toe wat er precies misging (optioneel)
             </label>
             <textarea
+              id="booking-issue-details"
   value={details}
   onChange={(e) => setDetails(e.target.value)}
   placeholder="Bijv: Trainer was niet aanwezig op de club..."
@@ -185,7 +200,7 @@ export default function BookingIssueModal({
           </div>
 
           {errorMessage && (
-            <p className="text-xs text-[#FF4B3E] font-semibold bg-[#FF4B3E]/10 p-2.5 border border-[#FF4B3E]">
+            <p role="alert" className="text-xs text-[#FF4B3E] font-semibold bg-[#FF4B3E]/10 p-2.5 border border-[#FF4B3E]">
               {errorMessage}
             </p>
           )}

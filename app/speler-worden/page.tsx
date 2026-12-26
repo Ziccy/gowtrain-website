@@ -28,7 +28,8 @@ function SpelerWordenContent() {
   const [password, setPassword] = useState<string>("");
   const [confirmPassword, setConfirmPassword] = useState<string>("");
   const [showPassword, setShowPassword] = useState<boolean>(false);
-  const [privacyAccepted, setPrivacyAccepted] = useState<boolean>(false);
+  const [adultConfirmed, setAdultConfirmed] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
 
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
@@ -52,6 +53,7 @@ function SpelerWordenContent() {
     event: FormEvent<HTMLFormElement>
   ): Promise<void> {
     event.preventDefault();
+    if (loading) return;
     clearMessages();
 
     if (!name.trim()) {
@@ -90,10 +92,13 @@ function SpelerWordenContent() {
       return;
     }
 
-    if (!privacyAccepted) {
-      showError(
-        "Ga akkoord met de privacyverklaring om je speleraccount aan te maken."
-      );
+    if (!adultConfirmed) {
+      showError("Voor een eigen account moet je minimaal 18 jaar zijn.");
+      return;
+    }
+
+    if (!termsAccepted) {
+      showError("Ga akkoord met de algemene voorwaarden en neem kennis van de privacyverklaring.");
       return;
     }
 
@@ -126,7 +131,7 @@ function SpelerWordenContent() {
 
       if (!data.session) {
         setSuccessMessage(
-          "Je account is aangemaakt! Check je e-mail en bevestig je e-mailadres. Daarna kun je inloggen en direct je training boeken."
+          "Controleer je e-mail om je aanmelding te bevestigen. Heb je al een bevestigd account? Log dan in."
         );
 
         setPassword("");
@@ -183,8 +188,8 @@ function SpelerWordenContent() {
                   ⚡ BIJNA KLAAR OM TE BOEKEN!
                 </p>
                 <p className="mt-2 text-sm leading-relaxed text-[#D7D9DA]">
-                  Maak binnen 30 seconden je speleraccount aan. Daarna ga je
-                  direct terug om je gekozen training te bevestigen.
+                  Maak je speleraccount aan en bevestig je e-mailadres.
+                  Daarna kun je verdergaan met je boeking.
                 </p>
               </div>
             ) : (
@@ -226,7 +231,7 @@ function SpelerWordenContent() {
                 AL EEN SPELERACCOUNT?
               </p>
               <p className="mt-2 text-sm leading-relaxed text-[#B9BEC2]">
-                Log in om je geplande trainingen te bekijken of een nieuwe les aan te vragen.
+                Log in om je trainingen te bekijken of een nieuwe training te boeken.
               </p>
 
               <Link
@@ -247,7 +252,8 @@ function SpelerWordenContent() {
                   </p>
 
                   <p className="mt-2 text-sm leading-relaxed text-[#B9BEC2]">
-                    Binnen 1 minuut klaar om je eerste training te boeken.
+                    Een eigen account is mogelijk vanaf 18 jaar.
+                    Ouders kunnen met hun eigen account voor hun kinderen boeken.
                   </p>
                 </div>
 
@@ -387,23 +393,41 @@ function SpelerWordenContent() {
                 <label className="flex cursor-pointer items-start gap-3 text-sm leading-relaxed text-[#B9BEC2]">
                   <input
                     type="checkbox"
-                    checked={privacyAccepted}
-                    onChange={(event) => {
-                      clearMessages();
-                      setPrivacyAccepted(event.target.checked);
-                    }}
+                    required
+                    checked={adultConfirmed}
+                    onChange={(event) => setAdultConfirmed(event.target.checked)}
                     className="mt-1 h-5 w-5 shrink-0 accent-[#D6FF3F]"
                   />
+                  <span>Ik bevestig dat ik 18 jaar of ouder ben.</span>
+                </label>
 
+                <label className="flex cursor-pointer items-start gap-3 text-sm leading-relaxed text-[#B9BEC2]">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={termsAccepted}
+                    onChange={(event) => setTermsAccepted(event.target.checked)}
+                    className="mt-1 h-5 w-5 shrink-0 accent-[#D6FF3F]"
+                  />
                   <span>
                     Ik ga akkoord met de{" "}
                     <Link
+                      href="/voorwaarden"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#D6FF3F] underline"
+                    >
+                      algemene voorwaarden
+                    </Link>
+                    {" "}en heb kennisgenomen van de{" "}
+                    <Link
                       href="/privacy"
-                      className="font-semibold text-[#D6FF3F] underline underline-offset-4 transition hover:text-white"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#D6FF3F] underline"
                     >
                       privacyverklaring
-                    </Link>
-                    .
+                    </Link>.
                   </span>
                 </label>
 

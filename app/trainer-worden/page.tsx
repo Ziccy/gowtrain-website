@@ -55,7 +55,8 @@ export default function TrainerWordenPage() {
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [confirmPassword, setConfirmPassword] = useState<string>("");
-  const [privacyAccepted, setPrivacyAccepted] = useState<boolean>(false);
+  const [adultConfirmed, setAdultConfirmed] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
 
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>("");
@@ -234,10 +235,13 @@ export default function TrainerWordenPage() {
       return;
     }
 
-    if (!privacyAccepted) {
-      setErrorMessage(
-        "Ga akkoord met de privacyverklaring en de algemene voorwaarden voor trainers om je account aan te maken."
-      );
+    if (!adultConfirmed) {
+      setErrorMessage("Voor een eigen account moet je minimaal 18 jaar zijn.");
+      return;
+    }
+
+    if (!termsAccepted) {
+      setErrorMessage("Ga akkoord met de algemene voorwaarden en neem kennis van de privacyverklaring.");
       return;
     }
 
@@ -301,11 +305,11 @@ export default function TrainerWordenPage() {
         // succesreactie geven. Daarom geen harde claim dat er
         // altijd een nieuw account of een nieuwe mail is aangemaakt.
         setSuccessMessage(
-          "Check je e-mail om je aanmelding te bevestigen. Je trainerprofiel wordt daarnaast beoordeeld door Gowtrain. E-mailbevestiging is dus nog geen goedkeuring. Heb je al een bevestigd account? Log dan in."
+          "Check je e-mail om je aanmelding te bevestigen. Je trainerprofiel wordt daarnaast beoordeeld door GowTrain. E-mailbevestiging is dus nog geen goedkeuring. Heb je al een bevestigd account? Log dan in."
         );
       } else {
         setSuccessMessage(
-          "Je bent ingelogd. Je trainerprofiel moet nog worden goedgekeurd door Gowtrain voordat je actief kunt worden."
+          "Je bent ingelogd. Je trainerprofiel moet nog worden goedgekeurd door GowTrain voordat je actief kunt worden."
         );
       }
 
@@ -349,9 +353,9 @@ export default function TrainerWordenPage() {
               </h1>
 
               <p className="mt-6 text-lg leading-relaxed text-[#D7D9DA] sm:text-xl">
-                Jij geeft les, GowTrain regelt de rest. Krijg direct
-                boekingen van spelers in jouw regio zonder marketing- of
-                WhatsApp-chaos.
+                Beheer je trainingen, beschikbaarheid en boekingen
+                op één plek. Na goedkeuring en activering kunnen
+                spelers jouw aanbod rechtstreeks boeken.
               </p>
             </div>
 
@@ -388,9 +392,9 @@ export default function TrainerWordenPage() {
                       SPELERS BOEKEN DIRECT
                     </h3>
                     <p className="mt-1 text-sm text-[#B9BEC2]">
-                      Spelers in jouw buurt vinden je profiel en boeken
-                      direct met één tik op de Gow!-knop. Geen
-                      heen-en-weer ge-app.
+                      Spelers boeken rechtstreeks een beschikbaar
+                      trainingsmoment. Na succesvolle betaling en
+                      bevestiging is geen aparte acceptatie nodig.
                     </p>
                   </div>
                 </div>
@@ -402,11 +406,15 @@ export default function TrainerWordenPage() {
 
                   <div>
                     <h3 className="font-display text-lg text-white">
-                      AUTOMATISCHE UITBETALING
+                      TRAINERVERGOEDING
                     </h3>
                     <p className="mt-1 text-sm text-[#B9BEC2]">
-                      Betalingen worden vooraf geregeld op het platform.
-                      Je geld staat na de les direct netjes op je rekening.
+                      Spelers betalen vooraf via Stripe. Je vergoeding
+                      wordt niet eerder dan 24 uur na de geplande
+                      afloop overgedragen via Stripe Connect.
+                      Een openstaande relevante klacht kan dit tijdelijk
+                      blokkeren. Uitbetaling op je bankrekening volgt
+                      afzonderlijk.
                     </p>
                   </div>
                 </div>
@@ -419,10 +427,10 @@ export default function TrainerWordenPage() {
                 GEEN MAANDELIJKSE KOSTEN
               </p>
               <p className="mt-2 text-sm leading-relaxed text-[#D7D9DA]">
-                Registreren is <strong>100% gratis</strong>. Wij rekenen
-                pas een kleine commissie van{" "}
-                <strong>5% per geboekte les</strong>. Geen boekingen?
-                Geen kosten.
+                Registreren is gratis. De standaardcommissie bedraagt
+                <strong> 5% per boeking</strong>, tenzij individueel
+                anders afgesproken. GowTrain draagt de
+                Stripe-transactiekosten.
               </p>
             </div>
 
@@ -661,7 +669,7 @@ export default function TrainerWordenPage() {
                     htmlFor="price"
                     className="mb-2 block font-display text-base text-[#FF4B3E]"
                   >
-                    JOUW UURTARIEF (EXCL. BANENHUUR)
+                    JOUW UURTARIEF (INCL. BAANHUUR)
                   </label>
 
                   <div className="flex border-2 border-white/25 transition focus-within:border-[#D6FF3F]">
@@ -683,8 +691,9 @@ export default function TrainerWordenPage() {
                   </div>
 
                   <p className="mt-2 text-xs text-[#8A8F94]">
-                    💡 GowTrain houdt automatisch 5% commissie in per
-                    geboekte les voor platform- en uitbetalingskosten.
+                    Je tarief is inclusief baanhuur. Je reserveert
+                    en betaalt zelf de benodigde baan.
+                    De standaardcommissie bedraagt 5%, tenzij anders afgesproken.
                   </p>
                 </div>
 
@@ -760,26 +769,44 @@ export default function TrainerWordenPage() {
                   </div>
                 </div>
 
-                {/* Privacy */}
                 <label className="flex cursor-pointer items-start gap-3 text-sm leading-relaxed text-[#B9BEC2]">
                   <input
                     type="checkbox"
-                    checked={privacyAccepted}
-                    onChange={(event) =>
-                      setPrivacyAccepted(event.target.checked)
-                    }
+                    required
+                    checked={adultConfirmed}
+                    onChange={(event) => setAdultConfirmed(event.target.checked)}
                     className="mt-1 h-5 w-5 shrink-0 accent-[#D6FF3F]"
                   />
+                  <span>Ik bevestig dat ik 18 jaar of ouder ben.</span>
+                </label>
 
+                <label className="flex cursor-pointer items-start gap-3 text-sm leading-relaxed text-[#B9BEC2]">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={termsAccepted}
+                    onChange={(event) => setTermsAccepted(event.target.checked)}
+                    className="mt-1 h-5 w-5 shrink-0 accent-[#D6FF3F]"
+                  />
                   <span>
                     Ik ga akkoord met de{" "}
                     <Link
+                      href="/voorwaarden"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#D6FF3F] underline"
+                    >
+                      algemene voorwaarden
+                    </Link>
+                    {" "}en heb kennisgenomen van de{" "}
+                    <Link
                       href="/privacy"
-                      className="font-semibold text-[#D6FF3F] underline underline-offset-4 transition hover:text-white"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#D6FF3F] underline"
                     >
                       privacyverklaring
-                    </Link>{" "}
-                    en de algemene voorwaarden voor trainers.
+                    </Link>.
                   </span>
                 </label>
 
@@ -795,7 +822,7 @@ export default function TrainerWordenPage() {
 
                 <p className="text-center text-xs leading-relaxed text-[#8A8F94]">
                   Bevestig na registratie je e-mailadres via de mail.
-                  Je trainerprofiel wordt apart beoordeeld door Gowtrain.
+                  Je trainerprofiel wordt apart beoordeeld door GowTrain.
                   Je ontvangt bericht zodra je bent goedgekeurd.
                 </p>
               </form>

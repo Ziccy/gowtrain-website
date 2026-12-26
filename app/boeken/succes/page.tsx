@@ -1077,7 +1077,11 @@ function ConfirmationScreen({
 
                 <div className="mt-8 flex flex-col gap-3 border-t-2 border-[#14171A]/20 pt-5 sm:flex-row">
                   <Link
-                    href="/mijn-boekingen"
+                    href={
+                      isPackage
+                        ? "/mijn-boekingen?tab=packages"
+                        : "/mijn-boekingen"
+                    }
                     className="inline-flex items-center justify-center bg-[#14171A] px-6 py-4 font-display text-lg !text-white transition hover:bg-white hover:!text-[#14171A]"
                   >
                     {isPackage

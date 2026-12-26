@@ -26,39 +26,80 @@ export default function TrainerLoginPage() {
   const [successMessage, setSuccessMessage] = useState<string>("");
 
   useEffect(() => {
+    let active = true;
+
+    async function checkExistingSession(): Promise<void> {
+      try {
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
+
+        if (!active) return;
+
+        if (sessionError) {
+          setErrorMessage("Je account kon niet worden gecontroleerd.");
+          return;
+        }
+
+        if (!session?.user) return;
+
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (!active) return;
+
+        if (userError || !user || user.id !== session.user.id) {
+          setErrorMessage("Je account kon niet worden bevestigd. Log opnieuw in.");
+          return;
+        }
+
+        const { data: profile, error } = await supabase
+          .from("profiles")
+          .select("role")
+          .eq("id", user.id)
+          .maybeSingle();
+
+        if (!active) return;
+
+        if (error || !profile) {
+          setErrorMessage("Je accountprofiel kon niet worden gecontroleerd.");
+          return;
+        }
+
+        if (profile.role === "player") {
+          router.replace("/mijn-boekingen");
+          return;
+        }
+
+        if (profile.role === "trainer") {
+          router.replace("/trainer-dashboard");
+          return;
+        }
+
+        if (profile.role === "admin") {
+          router.replace("/admin");
+          return;
+        }
+
+        setErrorMessage("Je accountrol kon niet worden vastgesteld. Neem contact op met GowTrain.");
+      } catch {
+        if (active) {
+          setErrorMessage("Je account kon tijdelijk niet worden gecontroleerd.");
+        }
+      } finally {
+        if (active) setCheckingSession(false);
+      }
+    }
+
     void checkExistingSession();
-  }, []);
 
-  async function checkExistingSession(): Promise<void> {
-    const { data: { session } } = await supabase.auth.getSession();
-
-    if (!session?.user) {
-      setCheckingSession(false);
-      return;
-    }
-
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      await supabase.auth.signOut();
-      setCheckingSession(false);
-      return;
-    }
-
-    const result = await getTrainerRole(user.id);
-
-    if (result === "trainer") {
-      router.replace("/trainer-dashboard");
-      return;
-    }
-
-    if (result === "admin") {
-      router.replace("/admin");
-      return;
-    }
-
-    setCheckingSession(false);
-  }
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   function clearMessages(): void {
     setErrorMessage("");
@@ -114,7 +155,7 @@ export default function TrainerLoginPage() {
      * Herstel vereist afzonderlijke gecontroleerde afhandeling.
      */
     showError(
-      "Je accountprofiel ontbreekt of heeft geen geldige rol. Neem contact op met Gowtrain. Maak niet opnieuw hetzelfde account aan."
+      "Je accountprofiel ontbreekt of heeft geen geldige rol. Neem contact op met GowTrain. Maak niet opnieuw hetzelfde account aan."
     );
     return false;
   }
@@ -187,7 +228,7 @@ export default function TrainerLoginPage() {
       }
 
       setSuccessMessage(
-        "Check je e-mail! We hebben je een link gestuurd om je wachtwoord te herstellen."
+        "Als er een account bestaat met dit e-mailadres, ontvang je een resetlink. Controleer ook je spammap."
       );
     } catch {
       showError("De resetlink kon niet worden verstuurd.");
@@ -283,7 +324,7 @@ export default function TrainerLoginPage() {
                   JOUW AGENDA. JOUW BAAN.
                 </p>
                 <p className="mt-2 max-w-sm leading-relaxed text-[#B9BEC2]">
-                  Stel je beschikbare tijden in, accepteer boekingen en sta zonder administratie-stress op de baan.
+                  Stel je beschikbare tijden in en beheer je bevestigde boekingen op één plek.
                 </p>
               </div>
             )}
@@ -293,7 +334,7 @@ export default function TrainerLoginPage() {
                 NOG GEEN TRAINERACCOUNT?
               </p>
               <p className="mt-2 text-sm leading-relaxed text-[#B9BEC2]">
-                Meld je gratis aan, stel je uurtarief in en word vindbaar voor spelers in jouw regio.
+                Meld je gratis aan en word na goedkeuring en activering vindbaar voor spelers in jouw regio.
               </p>
               <Link
                 href="/trainer-worden"

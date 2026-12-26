@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import SiteHeader from "@/components/SiteHeader";
@@ -318,22 +318,40 @@ function LoadingScreen() {
 /* PAGINA */
 
 function MijnBoekingenContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
+
+  const returnedFromPackage =
+    searchParams.get("success") === "package";
+
+  const initialTab: MainTab =
+    searchParams.get("tab") === "packages" || returnedFromPackage
+      ? "packages"
+      : "single";
+
+  return (
+    <PlayerBookingsView
+      key={initialTab}
+      initialTab={initialTab}
+      returnedFromPackage={returnedFromPackage}
+    />
+  );
+}
+
+function PlayerBookingsView({
+  initialTab,
+  returnedFromPackage,
+}: {
+  initialTab: MainTab;
+  returnedFromPackage: boolean;
+}) {
+  const router = useRouter();
 
   const cancellationRef = useRef<HTMLElement | null>(null);
   const cancelBusyRef = useRef(false);
   const reviewBusyRef = useRef(false);
   const loadSequenceRef = useRef(0);
 
-  const returnedFromPackage = searchParams.get("success") === "package";
-  const requestedTab = searchParams.get("tab");
-
-  const [activeTab, setActiveTab] = useState<MainTab>(() =>
-    requestedTab === "packages" || returnedFromPackage
-      ? "packages"
-      : "single"
-  );
+  const [activeTab, setActiveTab] = useState<MainTab>(initialTab);
 
   const [playerProfile, setPlayerProfile] =
     useState<PlayerProfile | null>(null);
@@ -373,21 +391,6 @@ function MijnBoekingenContent() {
   const [successMessage, setSuccessMessage] = useState("");
   const [now, setNow] = useState(() => Date.now());
 
-  useEffect(() => {
-    void loadPlayerBookings();
-
-    return () => {
-      loadSequenceRef.current += 1;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (requestedTab === "packages" || returnedFromPackage) {
-      setActiveTab("packages");
-    } else if (requestedTab === "single") {
-      setActiveTab("single");
-    }
-  }, [requestedTab, returnedFromPackage]);
 
   useEffect(() => {
     const updateClock = () => setNow(Date.now());
@@ -427,10 +430,7 @@ function MijnBoekingenContent() {
 
     const bookingIds = JSON.parse(chatBookingIdsKey) as string[];
 
-    if (bookingIds.length === 0) {
-      setChatStatusError("");
-      return;
-    }
+    if (bookingIds.length === 0) return;
 
     let active = true;
     let busy = false;
@@ -663,14 +663,12 @@ function MijnBoekingenContent() {
 
   /* BOEKINGEN OPHALEN */
 
-  async function loadPlayerBookings(
+  const loadPlayerBookings = useCallback(async (
     showLoading = true
-  ): Promise<void> {
+  ): Promise<void> => {
     const sequence = ++loadSequenceRef.current;
     const isCurrent = () => sequence === loadSequenceRef.current;
 
-    if (showLoading) setLoading(true);
-    setErrorMessage("");
 
     try {
       const {
@@ -679,6 +677,8 @@ function MijnBoekingenContent() {
       } = await supabase.auth.getUser();
 
       if (!isCurrent()) return;
+
+      setErrorMessage("");
 
       if (userError || !user) {
         router.replace("/speler-login");
@@ -745,6 +745,10 @@ function MijnBoekingenContent() {
 
       const loaded = (data ?? []) as unknown as PlayerBooking[];
 
+      if (loaded.length === 0) {
+        setChatStatusError("");
+      }
+
       const reviewedIds = new Set<string>();
       const bookingIds = [...new Set(
         loaded.map((booking) => booking.id)
@@ -783,23 +787,7 @@ function MijnBoekingenContent() {
           }
         }
 
-        /*
-         * Geen resultaat van een eerder account verwerken.
-         */
-        const {
-          data: { user: currentUser },
-          error: currentUserError,
-        } = await supabase.auth.getUser();
-
-        if (!isCurrent()) return;
-
-        if (
-          currentUserError ||
-          !currentUser ||
-          currentUser.id !== user.id
-        ) {
-          throw new Error("Accountcontrole niet bevestigd.");
-        }
+        // Accountcontrole volgt vóór weergave van de resultaten.
       } catch {
         if (!isCurrent()) return;
 
@@ -807,6 +795,31 @@ function MijnBoekingenContent() {
          * Onzeker is niet hetzelfde als "nog geen review".
          * Maak de reviewstatus expliciet onbekend.
          */
+        const {
+          data: { user: reviewUser },
+          error: reviewUserError,
+        } = await supabase.auth.getUser();
+
+        if (!isCurrent()) return;
+
+        if (
+          reviewUserError ||
+          !reviewUser ||
+          reviewUser.id !== user.id
+        ) {
+          setBookings([]);
+          setPlayerProfile(null);
+          setCurrentUserId("");
+          setChatBooking(null);
+          setPendingCancellation(null);
+          setPendingIssueBooking(null);
+          setReviewBookingId(null);
+
+          throw new Error(
+            "Je account kon niet worden bevestigd. Log opnieuw in."
+          );
+        }
+
         setBookings(
           loaded.map((booking) => ({
             ...booking,
@@ -822,10 +835,26 @@ function MijnBoekingenContent() {
         );
       }
 
-      /*
-       * Behoud de laatst bevestigde chatstatus bij verversen.
-       * De afzonderlijke berichtencontrole vernieuwt die status.
-       */
+      const {
+        data: { user: currentUser },
+        error: currentUserError,
+      } = await supabase.auth.getUser();
+
+      if (!isCurrent()) return;
+
+      if (currentUserError || !currentUser || currentUser.id !== user.id) {
+        setBookings([]);
+        setPlayerProfile(null);
+        setCurrentUserId("");
+        setChatBooking(null);
+        setPendingCancellation(null);
+        setPendingIssueBooking(null);
+        setReviewBookingId(null);
+        setErrorMessage("Je account kon niet worden bevestigd. Log opnieuw in.");
+        return;
+      }
+
+      // Behoud eerder bevestigde berichtenstatus.
       setBookings((previous) => {
         const previousById = new Map(
           previous.map((booking) => [booking.id, booking])
@@ -842,7 +871,8 @@ function MijnBoekingenContent() {
       setChatRefreshVersion((value) => value + 1);
     } catch (error: unknown) {
       if (isCurrent()) {
-        showError(
+        setSuccessMessage("");
+        setErrorMessage(
           error instanceof Error
             ? error.message
             : "Je boekingen konden niet worden geladen."
@@ -853,7 +883,86 @@ function MijnBoekingenContent() {
         setLoading(false);
       }
     }
-  }
+  }, [router]);
+
+  /*
+   * Initialiseer vanuit de externe Supabase-sessiemelding.
+   * Geen directe statewijziging vanuit de effectbody.
+   */
+  useEffect(() => {
+    let active = true;
+    let initialized = false;
+    let expectedUserId: string | null = null;
+    let startTimer: number | undefined;
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+
+      const userId = session?.user.id ?? null;
+
+      if (!initialized) {
+        if (event !== "INITIAL_SESSION" && event !== "SIGNED_IN") {
+          if (event === "SIGNED_OUT") {
+            router.replace("/speler-login");
+          }
+          return;
+        }
+
+        initialized = true;
+        expectedUserId = userId;
+
+        if (!userId) {
+          router.replace("/speler-login");
+          return;
+        }
+
+        // Start buiten de authcallback om de provider eerst
+        // zijn eigen sessieverwerking te laten afronden.
+        startTimer = window.setTimeout(() => {
+          if (active) {
+            void loadPlayerBookings();
+          }
+        }, 0);
+
+        return;
+      }
+
+      if (event === "SIGNED_OUT" || userId !== expectedUserId) {
+        active = false;
+
+        if (startTimer !== undefined) {
+          window.clearTimeout(startTimer);
+        }
+
+        loadSequenceRef.current += 1;
+        setBookings([]);
+        setCurrentUserId("");
+        setPlayerProfile(null);
+        setChatBooking(null);
+        setPendingCancellation(null);
+        setPendingIssueBooking(null);
+        setReviewBookingId(null);
+        setSuccessMessage("");
+        setErrorMessage("");
+        setLoading(true);
+
+        router.replace("/speler-login");
+      }
+    });
+
+    return () => {
+      active = false;
+      loadSequenceRef.current += 1;
+
+      if (startTimer !== undefined) {
+        window.clearTimeout(startTimer);
+      }
+
+      subscription.unsubscribe();
+    };
+  }, [loadPlayerBookings, router]);
 
   async function handleRefresh(): Promise<void> {
     if (refreshing) return;
@@ -887,8 +996,10 @@ function MijnBoekingenContent() {
 
     setPayingBookingId(bookingId);
 
-    window.location.href =
-      `/boeken/checkout?bookingId=${encodeURIComponent(bookingId)}`;
+    router.push(
+      "/boeken/checkout?bookingId=" +
+        encodeURIComponent(bookingId)
+    );
   }
 
   /* ANNULEREN */
@@ -919,7 +1030,7 @@ function MijnBoekingenContent() {
       cancellationEligibility(booking, Date.now()) === "review"
     ) {
       showError(
-        "Deze annulering moet door Gowtrain worden beoordeeld."
+        "Deze annulering moet door GowTrain worden beoordeeld."
       );
       return;
     }
@@ -1050,8 +1161,10 @@ function MijnBoekingenContent() {
       ["confirmed", "completed"].includes(booking.status) &&
       Boolean(booking.paid_at) &&
       Number.isFinite(startsAt) &&
+      Number.isFinite(endsAt) &&
+      endsAt > startsAt &&
       now >= startsAt &&
-      now < startsAt + 24 * 60 * 60 * 1000;
+      now < endsAt + 24 * 60 * 60 * 1000;
 
     return (
       <article
@@ -1140,13 +1253,13 @@ function MijnBoekingenContent() {
                   onClick={() =>
                     window.open(
                       getGoogleCalendarUrl(
-                        `Gowtrain ${slot.sport.toUpperCase()} les bij ${
+                        `GowTrain ${slot.sport.toUpperCase()} les bij ${
                           trainer?.name || "trainer"
                         }`,
                         slot.starts_at,
                         slot.ends_at,
                         getVenueLabel(slot.venue),
-                        `Gowtrain les bij ${
+                        `GowTrain les bij ${
                           trainer?.name || "trainer"
                         }.`
                       ),
@@ -1318,7 +1431,7 @@ function MijnBoekingenContent() {
               </button>
 
               <p className="mt-1 text-[11px] text-[#8A8F94]">
-                Melden kan vanaf de start tot 24 uur daarna.
+                Melden kan vanaf de geplande start tot 24 uur na de geplande afloop.
               </p>
             </div>
           )}
@@ -1522,7 +1635,7 @@ function MijnBoekingenContent() {
           )}
 
           {/* BERICHTENSTATUS NIET ACTUEEL */}
-          {chatStatusError && (
+          {bookings.length > 0 && chatStatusError && (
             <div
               role="status"
               className="mt-6 border-2 border-[#FF4B3E] p-4 text-sm text-[#D7D9DA]"
@@ -1594,8 +1707,8 @@ function MijnBoekingenContent() {
                         pendingCancellation.total_price_cents,
                         pendingCancellation.currency
                       )}{" "}
-                      klaargezet. De database controleert de termijn
-                      opnieuw bij bevestigen.
+                      klaargezet. Bij bevestiging controleren we
+                      de annuleringsvoorwaarden opnieuw.
                     </p>
                   </>
                 ) : cancellationState === "late" ? (
@@ -1607,7 +1720,7 @@ function MijnBoekingenContent() {
                     <p className="mt-2 text-sm">
                       De kosteloze annuleringsdeadline is verstreken.
                       Je kunt de les annuleren, maar ontvangt geen
-                      automatische refund.
+                      automatische terugbetaling.
                     </p>
                   </>
                 ) : (
@@ -1619,7 +1732,7 @@ function MijnBoekingenContent() {
                     <p className="mt-2 text-sm">
                       De oorspronkelijke voorwaarden ontbreken of de
                       training is verplaatst. Neem contact op met
-                      Gowtrain.
+                      GowTrain.
                     </p>
                   </>
                 )}
@@ -1672,7 +1785,7 @@ function MijnBoekingenContent() {
               onSubmitted={() => {
                 setPendingIssueBooking(null);
                 setSuccessMessage(
-                  "Je melding is verstuurd naar Gowtrain."
+                  "Je melding is verstuurd naar GowTrain."
                 );
               }}
             />
