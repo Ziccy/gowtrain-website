@@ -901,7 +901,7 @@ export default function TrainerPakketWijzigenPage() {
                       </p>
 
                       <p className="mt-1">
-                        Dit is de lokale tijd in Nederland en België.
+                        Dit is de lokale tijd in Nederland.
                         Bij de zomer- en wintertijdwisseling blijft het
                         gekozen lokale begintijdstip gelijk.
                       </p>

@@ -302,7 +302,6 @@ const sections = [
 
       "Op de dienstverlening van GowTrain is Nederlands recht van toepassing. Deze rechtskeuze ontneemt consumenten niet de bescherming van dwingende bepalingen die zonder deze rechtskeuze op hen van toepassing zouden zijn.",
 
-      "Dit geldt ook voor gebruikers in België voor zover zij aanspraak hebben op toepasselijke dwingende consumentenbescherming.",
 
       "Geschillen kunnen worden voorgelegd aan de rechter die volgens de toepasselijke regels bevoegd is.",
     ],
@@ -353,8 +352,8 @@ export default function VoorwaardenPage() {
 
               <p className="mt-3 text-sm leading-relaxed text-[#D7D9DA]">
                 Deze voorwaarden zijn voorbereid voor de
-                eerste publicatie van GowTrain in Nederland
-                en België. De bedrijfsgegevens, juridische
+                eerste publicatie van GowTrain in Nederland.
+                De bedrijfsgegevens, juridische
                 beoordeling en aansluiting op de definitieve
                 dienstverlening moeten nog worden afgerond.
               </p>

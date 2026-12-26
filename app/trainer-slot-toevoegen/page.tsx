@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  addCalendarDays,
+  createAmsterdamDateFromInputs,
+  getAmsterdamDateInputs,
+} from "@/lib/amsterdam-date-time";
+
 import type { FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -42,46 +48,19 @@ const hoursOptions: string[] = Array.from({ length: 17 }, (_, i) => String(i + 7
 const minuteOptions: string[] = ["00", "15", "30", "45"];
 
 function toDateInputValue(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return getAmsterdamDateInputs(date).date;
 }
 
 function createDateFromInputs(
   dateValue: string,
   timeValue: string
 ): Date | null {
-  const [yearString, monthString, dayString] = dateValue.split("-");
-  const [hoursString, minutesString] = timeValue.split(":");
-
-  const year = Number(yearString);
-  const month = Number(monthString);
-  const day = Number(dayString);
-  const hours = Number(hoursString);
-  const minutes = Number(minutesString);
-
-  if (
-    !year ||
-    !month ||
-    !day ||
-    Number.isNaN(hours) ||
-    Number.isNaN(minutes) ||
-    hours < 0 ||
-    hours > 23 ||
-    minutes < 0 ||
-    minutes > 59
-  ) {
-    return null;
-  }
-
-  const result = new Date(year, month - 1, day, hours, minutes, 0, 0);
-  if (Number.isNaN(result.getTime())) return null;
-  return result;
+  return createAmsterdamDateFromInputs(dateValue, timeValue);
 }
 
 function formatDate(value: Date): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -93,6 +72,7 @@ function formatDate(value: Date): string {
 
 function formatPreviewDate(value: Date): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -104,6 +84,7 @@ function formatPreviewDate(value: Date): string {
 
 function formatTime(value: Date): string {
   return new Intl.DateTimeFormat("nl-NL", {
+    timeZone: "Europe/Amsterdam",
     hour: "2-digit",
     minute: "2-digit",
   }).format(value);
@@ -154,17 +135,13 @@ export default function TrainerSlotToevoegenPage() {
   const successMessageRef = useRef<HTMLDivElement | null>(null);
 
   const initialDate = useMemo(() => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    tomorrow.setHours(18, 0, 0, 0);
-    return tomorrow;
+    const today = getAmsterdamDateInputs(new Date()).date;
+    return addCalendarDays(today, 1) ?? today;
   }, []);
 
   const [trainerAccount, setTrainerAccount] = useState<TrainerAccount | null>();
 
-  const [dateValue, setDateValue] = useState<string>(
-    toDateInputValue(initialDate)
-  );
+  const [dateValue, setDateValue] = useState<string>(initialDate);
 
   // CUSTOM TIJDPRIKER STATE (UUR & KWARTIER)
   const [selectedHour, setSelectedHour] = useState<string>("18");
@@ -196,9 +173,7 @@ export default function TrainerSlotToevoegenPage() {
 
   const endDateTime = useMemo(() => {
     if (!startDateTime) return null;
-    const end = new Date(startDateTime);
-    end.setMinutes(end.getMinutes() + selectedDuration);
-    return end;
+    return new Date(startDateTime.getTime() + selectedDuration * 60000);
   }, [startDateTime, selectedDuration]);
 
   const selectedVenue = useMemo(() => {
@@ -516,11 +491,8 @@ export default function TrainerSlotToevoegenPage() {
 
   function resetFormForNewSlot(): void {
     clearMessages();
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    tomorrow.setHours(18, 0, 0, 0);
-
-    setDateValue(toDateInputValue(tomorrow));
+    const today = getAmsterdamDateInputs(new Date()).date;
+    setDateValue(addCalendarDays(today, 1) ?? today);
     setSelectedHour("18");
     setSelectedMinute("00");
     setSelectedDuration(60);
@@ -724,7 +696,7 @@ export default function TrainerSlotToevoegenPage() {
                   </div>
 
                   <p className="text-xs text-[#B9BEC2] sm:col-span-2">
-                    Gekozen starttijd: <span className="font-display text-sm text-[#D6FF3F]">{selectedHour}:{selectedMinute} UUR</span>
+                    Gekozen starttijd (Nederlandse tijd): <span className="font-display text-sm text-[#D6FF3F]">{selectedHour}:{selectedMinute} UUR</span>
                   </p>
                 </div>
 

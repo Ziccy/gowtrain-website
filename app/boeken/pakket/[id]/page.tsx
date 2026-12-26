@@ -582,7 +582,7 @@ function PackageBookingContent({
                 ALLE {pkg.lesson_count} LESSEN.
               </h2>
               <p className="mt-2 text-xs text-[#B9BEC2]">
-                {pkg.duration_minutes} minuten per training. Alle tijden zijn lokale tijden in Nederland en België.
+                {pkg.duration_minutes} minuten per training. Alle tijden zijn Nederlandse lokale tijden.
               </p>
 
               <div className="mt-5 space-y-3">

@@ -211,11 +211,11 @@ export default function SupportForm() {
       ) : (
         <form onSubmit={submit} aria-busy={busy}>
           <fieldset
-            disabled={busy || terminal}
+            disabled={busy}
             className="min-w-0 space-y-6"
           >
             <legend className="sr-only">
-              Stuur Gowtrain een bericht
+              Stuur GowTrain een bericht
             </legend>
 
             <div>
@@ -234,6 +234,7 @@ export default function SupportForm() {
                 required
                 maxLength={254}
                 value={email}
+                readOnly={terminal}
                 onChange={(event) => setEmail(event.target.value)}
                 className={fieldClass}
               />
@@ -255,6 +256,7 @@ export default function SupportForm() {
                 minLength={3}
                 maxLength={120}
                 value={subject}
+                readOnly={terminal}
                 onChange={(event) => setSubject(event.target.value)}
                 className={fieldClass}
               />
@@ -276,6 +278,7 @@ export default function SupportForm() {
                 maxLength={5000}
                 rows={7}
                 value={message}
+                readOnly={terminal}
                 onChange={(event) => setMessage(event.target.value)}
                 className={`${fieldClass} resize-y`}
                 aria-describedby="support-message-help"

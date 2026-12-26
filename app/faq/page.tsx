@@ -14,77 +14,126 @@ type FAQItem = {
 };
 
 const faqItems: FAQItem[] = [
-  // VOOR SPELERS
   {
-    category: "players",
-    question: "IS DE PRIJS OP GOWTRAIN INCLUSIEF BAANHUUR?",
-    answer:
-      "Ja, 100%! Alle getoonde prijzen op GowTrain voor zowel losse lessen als lespakketten zijn altijd inclusief de training én de baanhuur op de betreffende club. Zo kom je achteraf nooit voor verrassingen te staan.",
+    "category": "players",
+    "question": "HOE BOEK IK EEN TRAINING?",
+    "answer": "Zoek een padel- of tennistrainer in Nederland. Vergelijk het aanbod en kies een losse training of een lespakket. Controleer de locatie, planning en totaalprijs. Je boeking is definitief na succesvolle betaling en bevestiging. De trainer hoeft je boeking niet apart te accepteren."
   },
   {
-    category: "players",
-    question: "HOE WERKT HET BOEKEN VAN EEN LES OF TRAJECT?",
-    answer:
-      "Zoek via de homepage of de trainerspagina een trainer bij jou in de buurt. Kies een los beschikbaar tijdslot of een compleet lespakket en druk op Gow!. Na een snelle betaling via iDEAL of creditcard staat je les direct vast in je dashboard.",
+    "category": "players",
+    "question": "IS DE BAANHUUR INBEGREPEN?",
+    "answer": "Ja. De aangeboden trainingsprijs is inclusief baanhuur. De trainer reserveert en betaalt de baan. Je hoeft hiervoor niet afzonderlijk met de club af te rekenen."
   },
   {
-    category: "players",
-    question: "WAT GEBEURT ER BIJ SLECHT WEER (REGEN/STORM)?",
-    answer:
-      "Geen zorgen. Mocht een outdoor training niet door kunnen gaan vanwege regen of storm, dan wordt de les in overleg met de trainer gratis verplaatst naar een nieuwe datum. Mocht dat niet lukken, dan ontvang je een volledige terugbetaling.",
+    "category": "players",
+    "question": "KAN IK SAMEN MET ANDEREN TRAINEN?",
+    "answer": "Ja, als de trainer dit aanbiedt. Een training is geschikt voor maximaal vier spelers. Het maximum staat bij het aanbod. De hoofdboeker betaalt de volledige groepsprijs."
   },
   {
-    category: "players",
-    question: "KAN IK EEN GEBOEKTE LES ANNULEREN?",
-    answer:
-      "Ja! Tot 24 uur voor aanvang van de les kun je via 'Mijn boekingen' kosteloos annuleren. Je ontvangt dan automatisch 100% van het bedrag terug via de oorspronkelijke betaalmethode. Bij annulering binnen 24 uur vervalt het recht op restitutie omdat de baan en trainer al gereserveerd staan.",
-  },
-
-  // VOOR TRAINERS
-  {
-    category: "trainers",
-    question: "WAT KOST GOWTRAIN VOOR EEN TRAINER?",
-    answer:
-      "Registreren en een profiel aanmaken is 100% gratis. Er zijn geen maandelijkse abonnementskosten of vaste verplichtingen. GowTrain inhoudt automatisch een kleine commissie van 5% in per daadwerkelijk geboekte les. Geen boekingen betekent dus nul kosten.",
+    "category": "players",
+    "question": "HOE OUD MOET IK ZIJN?",
+    "answer": "Voor een eigen account en zelfstandig boeken moet je minimaal 18 jaar zijn. Ouders en wettelijke vertegenwoordigers mogen via hun eigen account een geschikte training voor een minderjarige boeken."
   },
   {
-    category: "trainers",
-    question: "HOE EN WANNEER WORD IK UITBETAALD?",
-    answer:
-      "Uitbetalingen verlopen veilig en geautomatiseerd via Stripe Connect. Zodra een les is afgerond, wordt het geld automatisch naar de door jou gekoppelde bankrekening overgemaakt.",
+    "category": "players",
+    "question": "HOELANG DUURT EEN TRAINING?",
+    "answer": "Losse trainingen duren 30, 60, 90 of 120 minuten. Een lespakket bestaat uit 5, 8, 10 of 12 trainingen van 60, 90 of 120 minuten per training. De trainer bepaalt het aangeboden aantal en de duur."
   },
   {
-    category: "trainers",
-    question: "HOUD IK ZELF CONTROLE OVER MIJN AGENDA EN TARIEVEN?",
-    answer:
-      "Absoluut. Jij bepaalt 100% zelf op welke clubs/locaties je lesgeeft, welke tijden je openzet en welk uurtarief je rekent. Je kunt losse slots publiceren of wekelijkse vaste patronen en lespakketten instellen.",
+    "category": "players",
+    "question": "TOT WANNEER KAN IK BOEKEN?",
+    "answer": "De boekingsdeadline voor een losse training is twee uur vóór de geplande aanvang. Voor een lespakket geldt de aankoopdeadline van twee uur vóór de eerste training. Controleer altijd de actuele beschikbaarheid."
   },
   {
-    category: "trainers",
-    question: "HOE WERKEN LESPAKKETTEN & TRAJECTEN?",
-    answer:
-      "Met een lespakket bied je een 5- tot 12-weken traject aan (bijv. 10 weken padeltactiek). Spelers betalen het volledige bedrag vooraf in 1 keer via de app. Zo heb jij direct gegarandeerde inkomsten en een volle agenda voor de komende weken.",
-  },
-
-  // BETALINGEN & VEILIGHEID
-  {
-    category: "payments",
-    question: "WELKE BETAALMETHODEN WORDEN ONDERSTEUND?",
-    answer:
-      "Je kunt veilig en snel betalen via iDEAL, Creditcard (Visa, Mastercard, Amex) of Bancontact. Alle transacties worden versleuteld verwerkt via onze gecertificeerde betaalpartner Stripe.",
+    "category": "players",
+    "question": "WAT GEBEURT ER BIJ SLECHT WEER?",
+    "answer": "Als de training niet veilig kan doorgaan, proberen jij en de trainer eerst een passende nieuwe datum of locatie af te spreken. Lukt dat niet, dan wordt het volledige bedrag van de betreffende training terugbetaald. Bij een pakket blijven de overige trainingen in beginsel behouden."
   },
   {
-    category: "payments",
-    question: "HOE ONTVANG IK MIJN BOEKINGSBEVESTIGING?",
-    answer:
-      "Direct na je betaling ontvang je een bevestiging per e-mail. Daarnaast staan al je geplande trainingen, inclusief de exacte clublocatie en baannummer, overzichtelijk op de pagina 'Mijn boekingen'.",
+    "category": "players",
+    "question": "HOE KAN IK MIJN ACCOUNT VERWIJDEREN?",
+    "answer": "Je kunt accountverwijdering aanvragen via de accountinstellingen in de app of via Contact op deze website, ook zonder login. We controleren eerst je identiteit. Een verwijderverzoek annuleert geen bestaande trainingen of betalingen."
   },
   {
-    category: "payments",
-    question: "WAT MOET IK DOEN ALS IK EEN PROBLEEM HEBT MET EEN LES?",
-    answer:
-      "Mocht er een probleem zijn (bijv. trainer of speler niet verschenen, of baan onverwacht gesloten), dan kun je via 'Mijn boekingen' of 'Trainer Dashboard' met 1 klik een probleem melden. Ons supportteam pakt dit direct op.",
+    "category": "trainers",
+    "question": "HOE WORD IK TRAINER OP GOWTRAIN?",
+    "answer": "Maak een traineraccount aan en vul je profiel in. GowTrain beoordeelt je aanmelding handmatig. Na goedkeuring en activering kun je trainingen aanbieden. Voor het ontvangen van vergoedingen moet je aan de toepasselijke betaalvoorwaarden voldoen."
   },
+  {
+    "category": "trainers",
+    "question": "MOET IK ZELFSTANDIG ONDERNEMER ZIJN?",
+    "answer": "GowTrain stelt zelfstandig ondernemerschap niet als algemene toelatingseis. Je moet wel voldoen aan de wettelijke, fiscale en administratieve regels die voor jouw situatie gelden en aan de voorwaarden voor het ontvangen van betalingen."
+  },
+  {
+    "category": "trainers",
+    "question": "WAT KOST GOWTRAIN?",
+    "answer": "Registreren is gratis en er zijn geen maandelijkse abonnementskosten. De standaardcommissie bedraagt 5% per boeking, tenzij individueel anders afgesproken. GowTrain draagt de reguliere Stripe-transactiekosten."
+  },
+  {
+    "category": "trainers",
+    "question": "WANNEER ONTVANG IK MIJN VERGOEDING?",
+    "answer": "Je vergoeding wordt via Stripe Connect verwerkt, niet eerder dan 24 uur na de geplande afloop van de training. Een relevante openstaande klacht of andere financiële blokkade kan de overdracht uitstellen. Een Stripe-transfer is niet hetzelfde als de daaropvolgende uitbetaling op je bankrekening."
+  },
+  {
+    "category": "trainers",
+    "question": "WIE REGELT DE BAAN?",
+    "answer": "Als trainer ben je verantwoordelijk voor het reserveren en betalen van de baan. Je neemt deze kosten op in de trainingsprijs. De speler betaalt geen afzonderlijke baanhuur."
+  },
+  {
+    "category": "trainers",
+    "question": "HOE BEHEER IK MIJN AGENDA?",
+    "answer": "Je beheert je aanbod via het trainerdashboard. Je kunt losse trainingen en lespakketten aanbieden en terugkerende beschikbaarheid instellen. Vaste roosters worden binnen de bestaande horizon van acht weken aangevuld."
+  },
+  {
+    "category": "trainers",
+    "question": "HOE WERKEN LESPAKKETTEN?",
+    "answer": "Je biedt 5, 8, 10 of 12 trainingen als één pakket aan. De speler betaalt de volledige pakketprijs vooraf. De trainervergoeding wordt per afzonderlijke training beoordeeld en verwerkt."
+  },
+  {
+    "category": "payments",
+    "question": "HOE KAN IK BETALEN?",
+    "answer": "Betalingen verlopen via Stripe. In het betaalscherm zie je welke betaalmethoden voor jouw boeking beschikbaar zijn."
+  },
+  {
+    "category": "payments",
+    "question": "WANNEER IS MIJN BOEKING DEFINITIEF?",
+    "answer": "Je boeking is definitief zodra de betaling succesvol is verwerkt en de boeking is bevestigd. Een tijdelijke reservering is nog geen definitieve boeking. Controleer de actuele status via Mijn boekingen."
+  },
+  {
+    "category": "payments",
+    "question": "KAN IK EEN LOSSE TRAINING ANNULEREN?",
+    "answer": "Je kunt een losse training kosteloos annuleren als je dit minimaal 24 uur vóór de oorspronkelijke geplande aanvang doet. Je ontvangt dan het volledige vastgelegde lesbedrag terug. Bij een latere annulering of wanneer je niet verschijnt, volgt in beginsel geen reguliere terugbetaling. Je wettelijke rechten blijven behouden."
+  },
+  {
+    "category": "payments",
+    "question": "KAN IK EEN LESPAKKET ANNULEREN?",
+    "answer": "Je kunt het volledige pakket kosteloos annuleren als je dit minimaal 48 uur vóór de oorspronkelijke geplande aanvang van de eerste training doet. Voor afzonderlijke pakketlessen geldt geen afzonderlijk standaardrecht op kosteloze annulering. Je wettelijke rechten blijven behouden."
+  },
+  {
+    "category": "payments",
+    "question": "WAT ALS DE TRAINER ANNULEERT?",
+    "answer": "Als de trainer annuleert, wordt het volledige vastgelegde bedrag van de betreffende training terugbetaald. Bij een lespakket betreft dit alleen de geannuleerde pakketles. De overige lessen blijven in beginsel behouden."
+  },
+  {
+    "category": "payments",
+    "question": "WANNEER ONTVANG IK EEN TERUGBETALING?",
+    "answer": "Een terugbetalingsopdracht wordt via de betaaldienst verwerkt, in beginsel naar de oorspronkelijke betaalmethode. Wanneer het bedrag zichtbaar is, hangt mede af van je bank en betaalmethode."
+  },
+  {
+    "category": "payments",
+    "question": "MIJN BETALING IS ONDERBROKEN. WAT NU?",
+    "answer": "Controleer eerst Mijn boekingen. Een vertraagde bevestiging betekent niet automatisch dat de betaling mislukt is. Heb je mogelijk al betaald? Betaal niet opnieuw en neem bij twijfel contact op met GowTrain."
+  },
+  {
+    "category": "payments",
+    "question": "HOE MELD IK EEN PROBLEEM MET EEN TRAINING?",
+    "answer": "Open de betreffende boeking via Mijn boekingen of het trainerdashboard. Melden kan vanaf de geplande aanvang tot 24 uur na de geplande afloop. GowTrain beoordeelt de melding. Dit betekent niet automatisch dat een terugbetaling volgt. De meldtermijn beperkt je wettelijke rechten niet."
+  },
+  {
+    "category": "payments",
+    "question": "HOE MELD IK ONGEPAST GEDRAG?",
+    "answer": "Gebruik de beschikbare meldingsmogelijkheden in de app of het contactformulier met als onderwerp Gedragsmelding. Dit kan ook buiten de reguliere meldtermijn voor trainingen. Een gedragsmelding staat los van een financiële klacht."
+  }
 ];
 
 export default function FAQPage() {
@@ -117,7 +166,7 @@ export default function FAQPage() {
         <div className="relative mx-auto max-w-5xl px-5 sm:px-8">
           <div className="border-b-2 border-white/20 pb-8">
             <p className="font-display text-lg text-[#FF4B3E]">
-              KLAARHEID &amp; TRANSCRITIE
+              DUIDELIJKE AFSPRAKEN.
             </p>
             <h1 className="mt-3 font-display text-6xl leading-[0.83] sm:text-7xl lg:text-8xl">
               VEELGESTELDE<br />VRAGEN.
@@ -131,6 +180,7 @@ export default function FAQPage() {
           <div className="mt-10 flex flex-wrap gap-3">
             <button
               type="button"
+              aria-pressed={activeCategory === "players"}
               onClick={() => {
                 setActiveCategory("players");
                 setOpenIndex(0);
@@ -146,6 +196,7 @@ export default function FAQPage() {
 
             <button
               type="button"
+              aria-pressed={activeCategory === "trainers"}
               onClick={() => {
                 setActiveCategory("trainers");
                 setOpenIndex(0);
@@ -161,6 +212,7 @@ export default function FAQPage() {
 
             <button
               type="button"
+              aria-pressed={activeCategory === "payments"}
               onClick={() => {
                 setActiveCategory("payments");
                 setOpenIndex(0);
@@ -191,14 +243,17 @@ export default function FAQPage() {
                 >
                   <button
                     type="button"
+                    aria-expanded={isOpen}
+                    aria-controls={isOpen ? "faq-answer-" + index : undefined}
                     onClick={() => toggleAccordion(index)}
-                    className="flex w-full items-center justify-between p-5 text-left sm:p-6 outline-none"
+                    className="flex w-full items-center justify-between p-5 text-left sm:p-6 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF4B3E]"
                   >
                     <span className="font-display text-xl sm:text-2xl leading-tight">
                       {item.question}
                     </span>
 
                     <span
+                      aria-hidden="true"
                       className={`ml-4 flex h-10 w-10 shrink-0 items-center justify-center font-display text-2xl transition-transform ${
                         isOpen
                           ? "bg-[#14171A] text-[#D6FF3F] rotate-180"
@@ -210,7 +265,7 @@ export default function FAQPage() {
                   </button>
 
                   {isOpen && (
-                    <div className="border-t-2 border-[#14171A] bg-[#14171A] p-5 text-white sm:p-6">
+                    <div id={"faq-answer-" + index} className="border-t-2 border-[#14171A] bg-[#14171A] p-5 text-white sm:p-6">
                       <p className="text-base leading-relaxed text-[#D7D9DA] sm:text-lg">
                         {item.answer}
                       </p>
@@ -229,15 +284,15 @@ export default function FAQPage() {
                   NOG EEN ANDERE VRAAG?
                 </p>
                 <p className="mt-2 text-sm text-[#B9BEC2]">
-                  Ons team helpt je graag verder. Neem contact met ons op of zoek direct een trainer.
+                  Staat je vraag er niet bij? Neem contact met ons op.
                 </p>
               </div>
 
               <Link
-                href="/trainers"
+                href="/support"
                 className="inline-flex shrink-0 items-center justify-center bg-[#FF4B3E] px-6 py-4 font-display text-lg text-white transition hover:bg-[#D6FF3F] hover:!text-[#14171A]"
               >
-                VIND JE TRAINER →
+                NEEM CONTACT OP →
               </Link>
             </div>
           </div>
