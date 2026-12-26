@@ -129,7 +129,18 @@ export default function Home() {
 
   const scrollCarousel = (direction: "left" | "right") => {
     if (carouselRef.current) {
-      const scrollAmount = direction === "left" ? -380 : 380;
+      const container = carouselRef.current;
+      const firstCard = container.querySelector<HTMLElement>("article");
+
+      if (!firstCard) return;
+
+      const cardWidth = firstCard.getBoundingClientRect().width;
+      const gap = Number.parseFloat(
+        window.getComputedStyle(container).columnGap
+      ) || 0;
+
+      const scrollAmount =
+        (direction === "left" ? -1 : 1) * (cardWidth + gap);
       carouselRef.current.scrollBy({ left: scrollAmount, behavior: "smooth" });
     }
   };
@@ -316,7 +327,7 @@ export default function Home() {
 
   // 🔵 ORIGINELE HOMEPAGE WEERGEVEN
   return (
-    <main className="overflow-hidden bg-[#14171A] text-white">
+    <main className="gowtrain-home overflow-hidden bg-[#14171A] text-white">
       {/* HERO */}
       <section
         id="home"
@@ -352,7 +363,7 @@ export default function Home() {
 
         {/* HERO CONTENT */}
         <div className="relative z-10 mx-auto max-w-7xl px-5 pb-16 pt-12 sm:px-8 sm:pt-16 lg:pb-24 lg:pt-20">
-          <div className="grid items-end gap-12 lg:grid-cols-[1.1fr_0.9fr]">
+          <div className="grid items-center gap-12 lg:grid-cols-[1.1fr_0.9fr]">
             {/* Linkerkant */}
             <div className="max-w-4xl">
               <h1 className="font-display text-[4.2rem] leading-[0.82] tracking-[-0.03em] sm:text-[6.5rem] md:text-[8rem] lg:text-[9.2rem]">
@@ -384,11 +395,11 @@ export default function Home() {
                       name="q"
                       placeholder="Zoek op stad of gemeente..."
                       aria-label="Zoek op stad of gemeente"
-                      className="w-full bg-transparent px-4 py-3 text-[#14171A] font-sans font-medium placeholder:text-[#53595E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14171A]"
+                      className="min-w-0 w-full bg-transparent px-4 py-3 text-[#14171A] font-sans font-medium placeholder:text-[#53595E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14171A]"
                     />
                     <button
                       type="submit"
-                      className="mt-2 w-full bg-[#FF4B3E] px-6 py-3 font-display text-lg text-white transition hover:bg-[#D6FF3F] hover:text-[#14171A] sm:mt-0 sm:w-auto"
+                      className="mt-2 w-full shrink-0 whitespace-nowrap bg-[#FF4B3E] px-7 py-3 font-display text-lg !text-[#14171A] transition hover:bg-[#D6FF3F] hover:!text-[#14171A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14171A] sm:mt-0 sm:w-auto"
                     >
                       ZOEKEN. GOW!
                     </button>
@@ -421,7 +432,7 @@ export default function Home() {
               <div className="mt-8 flex flex-col gap-4 sm:flex-row">
                 <Link
                   href="/trainers"
-                  className="inline-flex items-center justify-center gap-4 bg-[#FF4B3E] px-7 py-4 font-display text-xl text-white transition duration-200 hover:-translate-y-1 hover:bg-[#D6FF3F] hover:!text-[#14171A]"
+                  className="inline-flex items-center justify-center gap-4 bg-[#FF4B3E] px-7 py-4 font-display text-xl !text-[#14171A] transition duration-200 hover:-translate-y-1 hover:bg-[#D6FF3F] hover:!text-[#14171A]"
                 >
                   BEKIJK LESAANBOD. GOW!
                   <span aria-hidden="true" className="text-inherit">→</span>
@@ -438,7 +449,7 @@ export default function Home() {
             </div>
 
             {/* TRAINERKAART (Brandbook Pagina 13 stijl) */}
-            <div className="relative mx-auto hidden w-full max-w-md lg:block lg:translate-x-14 lg:-translate-y-16">
+            <div className="relative mx-auto hidden w-full max-w-md lg:block lg:translate-x-6">
               <div className="absolute -left-7 -top-7 h-28 w-28 border-l-[3px] border-t-[3px] border-[#D6FF3F]" />
 
               <div className="relative border-2 border-white bg-white p-3 text-[#14171A] shadow-[12px_12px_0_0_#FF4B3E]">
@@ -471,7 +482,7 @@ export default function Home() {
                     </div>
                     <Link
                       href="/trainers"
-                      className="bg-[#FF4B3E] px-8 py-3 font-display text-xl text-white transition hover:bg-[#D6FF3F] hover:!text-[#14171A]"
+                      className="bg-[#FF4B3E] px-8 py-3 font-display text-xl !text-[#14171A] transition hover:bg-[#D6FF3F] hover:!text-[#14171A]"
                     >
                       GOW!
                     </Link>
@@ -489,123 +500,10 @@ export default function Home() {
         </div>
       </section>
 
-      {/* VOOR SPELERS */}
-      <section id="spelers" className="bg-white py-20 text-[#14171A] sm:py-28">
-        <div className="mx-auto max-w-7xl px-5 sm:px-8">
-          <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-20">
-            <div>
-              <p className="font-display text-lg text-[#FF4B3E]">
-                VOOR SPELERS
-              </p>
-
-              <h2 className="mt-4 font-display text-6xl leading-[0.83] sm:text-7xl lg:text-8xl">
-                ZOEK.<br />
-                BOEK.<br />
-                GOW!
-              </h2>
-
-              <p className="mt-7 max-w-sm text-lg leading-relaxed text-[#53595E]">
-                Geen eindeloos ge-app via WhatsApp of Instagram. Vind direct je trainer en claim je tijdslot.
-              </p>
-            </div>
-
-            <div className="grid gap-0 border-l-2 border-[#14171A] sm:grid-cols-3 sm:border-l-0">
-              {steps.map((step, index) => (
-                <article
-                  key={step.number}
-                  className={`border-b-2 border-[#14171A] p-6 last:border-b-0 sm:border-b-0 sm:p-7 ${
-                    index !== steps.length - 1 ? "sm:border-r-2" : ""
-                  }`}
-                >
-                  <p className="font-display text-5xl text-[#FF4B3E]">
-                    {step.number}
-                  </p>
-
-                  <h3 className="mt-10 font-display text-4xl">{step.title}</h3>
-
-                  <p className="mt-4 leading-relaxed text-[#53595E]">
-                    {step.text}
-                  </p>
-                </article>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-14 flex flex-col justify-between gap-6 border-t-2 border-[#14171A] pt-7 sm:flex-row sm:items-center">
-            <p className="font-display text-2xl">
-              JOUW VOLGENDE LES BEGINT MET ÉÉN TIK.
-            </p>
-
-            <Link
-              href="/trainers"
-              className="inline-flex w-fit items-center gap-3 bg-[#14171A] px-6 py-4 font-display text-lg !text-white transition hover:bg-[#FF4B3E] hover:!text-white"
-            >
-              VIND EEN TRAINER
-              <span aria-hidden="true" className="text-inherit">→</span>
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* DOWNLOAD DE APP */}
-      <section
-        id="download"
-        className="relative overflow-hidden bg-[#14171A] py-20 text-white sm:py-28"
-      >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-10 -top-24 select-none font-display text-[18rem] leading-none text-[#D6FF3F] opacity-[0.06] sm:text-[28rem]"
-        >
-          APP
-        </div>
-
-        <div className="relative mx-auto grid max-w-7xl gap-12 px-5 sm:px-8 lg:grid-cols-[1fr_0.8fr] lg:items-end">
-          <div>
-            <p className="font-display text-lg text-[#FF4B3E]">
-              ALLES IN ÉÉN APP
-            </p>
-
-            <h2 className="mt-4 max-w-4xl font-display text-6xl leading-[0.83] sm:text-7xl lg:text-8xl">
-              JOUW TRAINING.<br />
-              JOUW MOMENT.<br />
-              GOW!
-            </h2>
-
-            <p className="mt-8 max-w-xl text-lg leading-relaxed text-[#D7D9DA] sm:text-xl">
-              Zoek trainers, vergelijk specialisaties, bekijk beschikbaarheid en
-              boek je les. Alles regel je snel en overzichtelijk in de GowTrain-app.
-            </p>
-
-
-            <p className="mt-5 text-sm text-[#8A8F94]">
-              Binnenkort beschikbaar in de App Store en Google Play Store.
-            </p>
-          </div>
-
-          {/* iPhone-preview */}
-          <div className="relative mx-auto h-[560px] w-full max-w-[380px] overflow-hidden">
-            <div className="relative min-h-[760px] rounded-t-[3.5rem] border-x-[8px] border-t-[8px] border-[#2A2E31] bg-[#14171A] p-[7px]">
-              <div
-                aria-hidden="true"
-                className="absolute left-1/2 top-5 z-20 h-[26px] w-[118px] -translate-x-1/2 rounded-full bg-[#050607]"
-              />
-
-              <div className="h-[745px] overflow-hidden rounded-t-[2.85rem] bg-[#14171A]">
-                <img
-                  src="/images/gowtrain-app.png"
-                  alt="GowTrain app waarin je een trainer en beschikbaar moment kiest"
-                  className="h-full w-full object-cover object-top"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* DYNAMISCHE CARROUSEL: ACTUEEL AANBOD */}
       <section
         id="trainers-overzicht"
-        className="bg-[#D6FF3F] py-20 text-[#14171A] sm:py-28"
+        className="bg-[#D6FF3F] py-14 text-[#14171A] sm:py-20 lg:py-24"
       >
         <div className="mx-auto max-w-7xl px-5 sm:px-8">
           
@@ -616,7 +514,7 @@ export default function Home() {
                 LIVE AANBOD
               </p>
 
-              <h2 className="mt-4 font-display text-6xl leading-[0.83] sm:text-7xl">
+              <h2 className="!mt-4 font-display text-5xl leading-[0.95] sm:text-7xl">
                 TRAINERS &amp;<br />
                 LESSEN BIJ JOU.
               </h2>
@@ -624,7 +522,7 @@ export default function Home() {
 
             <div className="flex items-center justify-between gap-4 md:justify-end">
               <p className="hidden max-w-xs text-sm font-semibold text-[#303438] lg:block">
-                Swipe of gebruik de pijlen om beschikbare lessen en trajecten te bekijken.
+                Gebruik de pijlen om meer trainingen en lespakketten te bekijken.
               </p>
 
               {/* CARROUSEL PIJLEN */}
@@ -658,13 +556,13 @@ export default function Home() {
           {/* CARROUSEL CONTAINER */}
           <div
             ref={carouselRef}
-            className="mt-12 flex snap-x snap-mandatory gap-6 overflow-x-auto pb-6 scrollbar-none [scroll-behavior:smooth]"
+            className="mt-8 flex snap-x snap-mandatory gap-6 overflow-x-auto pb-4 scrollbar-none [scroll-behavior:smooth] sm:mt-10"
           >
             {showcaseItems.length > 0 ? (
               showcaseItems.slice(0, 9).map((item) => (
                 <article
                   key={`${item.type}-${item.id}`}
-                  className="group w-[300px] shrink-0 snap-start border-2 border-[#14171A] bg-white p-4 transition duration-200 hover:-translate-y-2 hover:shadow-[8px_8px_0_0_#14171A] sm:w-[360px]"
+                  className="group w-full min-w-0 shrink-0 snap-start border-2 border-[#14171A] bg-white p-3 transition duration-200 sm:w-[calc((100%_-_1.5rem)/2)] sm:p-4 lg:w-[calc((100%_-_3rem)/3)]"
                 >
                   <div className="flex h-full flex-col justify-between bg-[#14171A] p-5 text-white">
                     <div>
@@ -685,7 +583,7 @@ export default function Home() {
                             {item.trainerRating.toFixed(1)} ★
                           </span>
                         ) : (
-                          <span className="font-display text-xs text-[#8A8F94]">NEW</span>
+                          <span className="font-display text-xs text-[#B9BEC2]">NIEUW</span>
                         )}
                       </div>
 
@@ -699,21 +597,21 @@ export default function Home() {
                             <p className="font-display text-lg leading-none text-white">
                               {item.trainerName}
                             </p>
-                            <p className="mt-1 text-[11px] text-[#B9BEC2]">
+                            <p className="!mt-1 text-xs text-[#B9BEC2]">
                               {item.sport}
                             </p>
                           </div>
                         </div>
 
-                        <h3 className="mt-4 min-h-[3.5rem] font-display text-2xl text-[#D6FF3F] line-clamp-2">
+                        <h3 className="!mt-4 min-h-[3rem] font-display text-2xl text-[#D6FF3F] line-clamp-2">
                           {item.titleOrFocus}
                         </h3>
 
-                        <p className="mt-2 text-xs text-white">
+                        <p className="!mt-3 text-sm font-medium text-white">
                           🗓️ {item.dateLabel}
                         </p>
 
-                        <p className="mt-1 text-xs text-[#B9BEC2] truncate">
+                        <p className="!mt-2 text-sm text-[#B9BEC2] break-words">
                           📍 {item.locationLabel}
                         </p>
                       </div>
@@ -723,12 +621,12 @@ export default function Home() {
                     <div className="mt-6 border-t border-white/20 pt-4">
                       <div className="flex items-end justify-between">
                         <div>
-                          <span className="block text-[10px] text-[#8A8F94]">PRIJS</span>
+                          <span className="block text-xs font-semibold text-[#B9BEC2]">TOTAALPRIJS</span>
                           <span className="font-display text-3xl text-[#D6FF3F]">
                             {item.priceLabel}
                           </span>
                           {item.subPriceLabel && (
-                            <span className="block text-[10px] text-[#B9BEC2]">
+                            <span className="block text-xs text-[#B9BEC2]">
                               {item.subPriceLabel}
                             </span>
                           )}
@@ -736,7 +634,7 @@ export default function Home() {
 
                         <Link
                           href={item.href}
-                          className="bg-[#FF4B3E] px-6 py-3 font-display text-base text-white transition group-hover:bg-[#D6FF3F] group-hover:!text-[#14171A]"
+                          className="inline-flex min-h-12 shrink-0 items-center justify-center bg-[#FF4B3E] px-5 py-3 font-display text-lg !text-[#14171A] transition hover:bg-[#D6FF3F] hover:!text-[#14171A] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
                         >
                           GOW! →
                         </Link>
@@ -771,10 +669,123 @@ export default function Home() {
         </div>
       </section>
 
+      {/* VOOR SPELERS */}
+      <section id="spelers" className="bg-white py-14 text-[#14171A] sm:py-20 lg:py-24">
+        <div className="mx-auto max-w-7xl px-5 sm:px-8">
+          <div className="grid items-center gap-8 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
+            <div>
+              <p className="font-display text-lg text-[#FF4B3E]">
+                VOOR SPELERS
+              </p>
+
+              <h2 className="!mt-4 font-display text-5xl leading-[0.95] sm:text-7xl lg:text-8xl">
+                ZOEK.<br />
+                BOEK.<br />
+                GOW!
+              </h2>
+
+              <p className="!mt-6 max-w-sm text-lg leading-relaxed text-[#53595E]">
+                Geen eindeloos ge-app via WhatsApp of Instagram. Vind direct je trainer en claim je tijdslot.
+              </p>
+            </div>
+
+            <div className="grid items-stretch gap-0 border-l-2 border-[#14171A] sm:grid-cols-3 sm:border-l-0">
+              {steps.map((step, index) => (
+                <article
+                  key={step.number}
+                  className={`flex flex-col justify-center border-b-2 border-[#14171A] p-5 last:border-b-0 sm:border-b-0 sm:p-6 ${
+                    index !== steps.length - 1 ? "sm:border-r-2" : ""
+                  }`}
+                >
+                  <p className="font-display text-5xl text-[#FF4B3E]">
+                    {step.number}
+                  </p>
+
+                  <h3 className="!mt-4 font-display text-4xl">{step.title}</h3>
+
+                  <p className="!mt-3 leading-relaxed text-[#53595E]">
+                    {step.text}
+                  </p>
+                </article>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-10 flex flex-col justify-between gap-6 border-t-2 border-[#14171A] pt-7 sm:flex-row sm:items-center">
+            <p className="font-display text-2xl">
+              JOUW VOLGENDE LES BEGINT MET ÉÉN TIK.
+            </p>
+
+            <Link
+              href="/trainers"
+              className="inline-flex w-fit items-center gap-3 bg-[#14171A] px-6 py-4 font-display text-lg !text-white transition hover:bg-[#FF4B3E] hover:!text-white"
+            >
+              VIND EEN TRAINER
+              <span aria-hidden="true" className="text-inherit">→</span>
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* DOWNLOAD DE APP */}
+      <section
+        id="download"
+        className="relative overflow-hidden bg-[#14171A] py-14 text-white sm:py-20 lg:py-24"
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-10 -top-24 select-none font-display text-[18rem] leading-none text-[#D6FF3F] opacity-[0.06] sm:text-[28rem]"
+        >
+          APP
+        </div>
+
+        <div className="relative mx-auto grid max-w-7xl gap-12 px-5 sm:px-8 lg:grid-cols-[1fr_0.8fr] lg:items-end">
+          <div>
+            <p className="font-display text-lg text-[#FF4B3E]">
+              ALLES IN ÉÉN APP
+            </p>
+
+            <h2 className="!mt-4 max-w-4xl font-display text-5xl leading-[0.95] sm:text-7xl lg:text-8xl">
+              JOUW TRAINING.<br />
+              JOUW MOMENT.<br />
+              GOW!
+            </h2>
+
+            <p className="!mt-6 max-w-xl text-lg leading-relaxed text-[#D7D9DA] sm:text-xl">
+              Zoek trainers, vergelijk specialisaties, bekijk beschikbaarheid en
+              boek je les. Alles regel je snel en overzichtelijk in de GowTrain-app.
+            </p>
+
+
+            <p className="!mt-5 text-base font-medium text-[#B9BEC2]">
+              Binnenkort beschikbaar voor iPhone en Android.
+            </p>
+          </div>
+
+          {/* iPhone-preview */}
+          <div className="relative mx-auto h-[450px] w-full max-w-[380px] overflow-hidden sm:h-[560px]">
+            <div className="relative min-h-[760px] rounded-t-[3.5rem] border-x-[8px] border-t-[8px] border-[#2A2E31] bg-[#14171A] p-[7px]">
+              <div
+                aria-hidden="true"
+                className="absolute left-1/2 top-5 z-20 h-[26px] w-[118px] -translate-x-1/2 rounded-full bg-[#050607]"
+              />
+
+              <div className="h-[745px] overflow-hidden rounded-t-[2.85rem] bg-[#14171A]">
+                <img
+                  src="/images/gowtrain-app.png"
+                  alt="GowTrain app waarin je een trainer en beschikbaar moment kiest"
+                  className="h-full w-full object-cover object-top"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* VOOR TRAINERS */}
       <section
         id="trainers"
-        className="relative overflow-hidden bg-[#FF4B3E] py-20 text-white sm:py-28"
+        className="relative overflow-hidden bg-[#FF4B3E] py-14 text-white sm:py-20 lg:py-24"
       >
         <div
           aria-hidden="true"
@@ -789,12 +800,12 @@ export default function Home() {
               VOOR TRAINERS
             </p>
 
-            <h2 className="mt-4 max-w-3xl font-display text-6xl leading-[0.83] sm:text-7xl lg:text-8xl">
+            <h2 className="!mt-4 max-w-3xl font-display text-5xl leading-[0.95] sm:text-7xl lg:text-8xl">
               MEER LESGEVEN.<br />
               MINDER GEDOE.
             </h2>
 
-            <p className="mt-8 max-w-xl text-lg leading-relaxed text-white/90 sm:text-xl">
+            <p className="!mt-6 max-w-xl text-lg font-medium leading-relaxed !text-[#14171A] sm:text-xl">
               GowTrain helpt je zichtbaar te worden, je agenda te vullen en boekingen overzichtelijk te houden. Geen abonnementskosten. De standaardcommissie is 5% per boeking.
             </p>
 
@@ -834,7 +845,7 @@ export default function Home() {
       {/* OVER GOWTRAIN */}
       <section
         id="over-gowtrain"
-        className="bg-[#14171A] py-20 text-white sm:py-28"
+        className="bg-[#14171A] py-14 text-white sm:py-20 lg:py-24"
       >
         <div className="mx-auto max-w-7xl px-5 sm:px-8">
           <div className="grid gap-12 lg:grid-cols-[0.9fr_1.1fr]">
@@ -843,7 +854,7 @@ export default function Home() {
                 OVER GOWTRAIN
               </p>
 
-              <h2 className="mt-4 font-display text-6xl leading-[0.83] sm:text-7xl">
+              <h2 className="!mt-4 font-display text-5xl leading-[0.95] sm:text-7xl">
                 KLAAR?<br />
                 GOW!
               </h2>
@@ -859,7 +870,7 @@ export default function Home() {
                   <p className="font-display text-4xl text-[#D6FF3F]">
                     DIRECT
                   </p>
-                  <p className="mt-2 leading-relaxed text-[#B9BEC2]">
+                  <p className="!mt-3 leading-relaxed text-[#B9BEC2]">
                     Van zoeken naar boeken in een paar tikken.
                   </p>
                 </div>
@@ -868,7 +879,7 @@ export default function Home() {
                   <p className="font-display text-4xl text-[#FF4B3E]">
                     BETROUWBAAR
                   </p>
-                  <p className="mt-2 leading-relaxed text-[#B9BEC2]">
+                  <p className="!mt-3 leading-relaxed text-[#B9BEC2]">
                     Duidelijke afspraken, transparante prijzen en door GowTrain goedgekeurde trainerprofielen.
                   </p>
                 </div>
@@ -879,13 +890,13 @@ export default function Home() {
       </section>
 
       {/* EIND CTA */}
-      <section className="bg-white py-20 text-[#14171A] sm:py-28">
+      <section className="bg-white py-14 text-[#14171A] sm:py-20 lg:py-24">
         <div className="mx-auto flex max-w-7xl flex-col items-center px-5 text-center sm:px-8">
           <p className="font-display text-lg text-[#FF4B3E]">
             ZOEK. BOEK. GOW!
           </p>
 
-          <h2 className="mt-4 w-full max-w-5xl font-display text-6xl leading-[0.83] sm:text-7xl lg:text-8xl">
+          <h2 className="!mt-4 w-full max-w-5xl font-display text-5xl leading-[0.95] sm:text-7xl lg:text-8xl">
             <span className="block text-center">JOUW VOLGENDE</span>
             <span className="block text-center">TRAINING BEGINT HIER.</span>
           </h2>
@@ -893,7 +904,7 @@ export default function Home() {
           <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link
               href="/trainers"
-              className="inline-flex w-full items-center justify-center gap-4 bg-[#FF4B3E] px-8 py-5 font-display text-xl text-white transition hover:-translate-y-1 hover:bg-[#14171A] hover:!text-white sm:w-auto"
+              className="inline-flex w-full items-center justify-center gap-4 bg-[#FF4B3E] px-8 py-5 font-display text-xl !text-[#14171A] transition hover:-translate-y-1 hover:bg-[#14171A] hover:!text-white sm:w-auto"
             >
               BEKIJK HET LESAANBOD
               <span aria-hidden="true">&rarr;</span>
